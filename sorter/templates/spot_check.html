@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Spot check</h1>
+<p class="muted">Random cards the AI filled. Is what it guessed right? Your answers only count; they don't change the cards (use the post page to fix one).</p>
+{% if score %}<p>{% for s in score %}<strong>{{ s.label }}</strong> {{ s.right }} of {{ s.total }} right{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+{% for x in sample %}
+<div class="box row" style="align-items:flex-start">
+{% if thumb(x.shortcode) %}<a href="/posts/{{ x.id }}"><img src="{{ thumb(x.shortcode) }}" alt="" width="90" height="90" style="object-fit:cover;border-radius:6px"></a>{% endif %}
+<div style="flex:1;min-width:220px"><a href="/posts/{{ x.id }}"><strong>{{ x.author }}</strong></a> <span class="muted">{{ type_labels.get(x.type, x.type) }}</span>
+{% if x.summary %}<div class="muted">{{ x.summary[:160] }}</div>{% endif %}
+<ul style="margin:.3rem 0">{% for k, v in x.guessed.items() %}<li>{{ k.replace("_", " ") }}: <strong>{{ v }}</strong></li>{% endfor %}</ul>
+<div class="row"><form method="post" action="/spot-check/{{ x.id }}/right"><input type="hidden" name="kind" value="{{ x.type }}"><button>Right</button></form>
+<form method="post" action="/spot-check/{{ x.id }}/wrong"><input type="hidden" name="kind" value="{{ x.type }}"><button class="ghost">Wrong</button></form>
+<a href="{{ x.url }}" target="_blank" rel="noopener">Check on Instagram</a></div></div></div>
+{% else %}<p>No AI-filled cards left to check.</p>{% endfor %}
+{% endblock %}

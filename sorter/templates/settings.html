@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Settings</h1>
+{% if message %}<p class="box">{{ message }}</p>{% endif %}
+{% if error %}<p class="box error">{{ error }}</p>{% endif %}
+
+<div class="box" id="sync"><h2>New saves from Instagram</h2>
+{% if sync.running %}<p>Checking Instagram for new saves now ...</p>
+{% elif sync.paused %}<p><strong>Paused.</strong> {{ sync.message }}</p>
+<form method="post" action="/sync/resume"><button>Resume</button></form>
+{% else %}{% if sync.last %}<p>Last check {{ sync.last.started_at | date }}: {{ sync.last.message }}</p>
+{% else %}<p class="muted">Not checked yet.</p>{% endif %}
+<form method="post" action="/sync/run" style="display:inline"><button>Check for new saves now</button></form>{% endif %}
+<p>Weekly check (Sundays, read-only): {% if schedule_on is sameas true %}<strong>on</strong>{% elif schedule_on is sameas false %}<strong>off</strong>{% else %}<span class="muted">only on Windows and Mac</span>{% endif %}</p>
+{% if schedule_on is not none %}<form method="post" action="/settings/schedule" style="display:inline">
+<input type="hidden" name="state" value="{{ 'off' if schedule_on else 'on' }}">
+<button class="ghost">{{ "Turn the weekly check off" if schedule_on else "Turn the weekly check on" }}</button></form>{% endif %}
+</div>
+
+<div class="box" id="catch-up"><h2>Catch up old posts</h2>
+<p class="muted">Posts read before recipes and product lists existed never got them. This reads the likely ones again (recipes, and shopping posts with no product list) from the text the sorter already saved: one Claude request each, no Instagram request. Leave alone and hidden boxes are skipped, and fields you typed stay as they are. Each post is caught up once.</p>
+{% if catch_up.running %}<p>Catching up now: {{ catch_up.done }} of {{ catch_up.total }} posts.</p>
+<form method="post" action="/catch-up/stop"><button class="ghost">Stop</button></form>
+{% else %}{% if catch_up.result %}<p>Last catch-up: {{ catch_up.result.read }} read again ({{ catch_up.result.recipes }} recipes, {{ catch_up.result.shopping }} shopping){% if catch_up.result.failed %}, {{ catch_up.result.failed }} failed{% endif %}.{% if catch_up.result.stopped == "fatal" %} Stopped: {{ catch_up.result.error }}{% elif catch_up.result.stopped %} Stopped by you.{% endif %}</p>{% endif %}
+{% if catch_up.count %}<p><strong>{{ catch_up.count }}</strong> post{{ "" if catch_up.count == 1 else "s" }} to catch up. About <strong>${{ "%.2f"|format(catch_up.cost) }}</strong> in Claude credits (${{ "%.4f"|format(catch_up.each) }} each, your average request so far).</p>
+<form method="post" action="/catch-up/start"><button>Catch up {{ catch_up.count }} post{{ "" if catch_up.count == 1 else "s" }} (about ${{ "%.2f"|format(catch_up.cost) }})</button></form>
+{% else %}<p class="muted">Nothing to catch up.</p>{% endif %}{% endif %}
+</div>
+
+<div class="box" id="same-boxes"><h2>Boxes that look like the same box</h2>
+<p class="muted">Made before the sorter stopped making repeats. Merge moves every post into the box you keep and deletes the other one. A backup is made first, and you can undo it on <a href="/changes">Recent changes</a>. Leave alone and hidden boxes are never listed.</p>
+{% if same_boxes %}{% for p in same_boxes %}<p><strong>{{ p.goes.path }}</strong> ({{ p.goes.count }}) and <strong>{{ p.keep.path }}</strong> ({{ p.keep.count }})<br>
+<form method="post" action="/boxes/merge" style="display:inline"><input type="hidden" name="keep" value="{{ p.keep.id }}"><input type="hidden" name="goes" value="{{ p.goes.id }}"><button>Merge into {{ p.keep.path }}</button></form>
+{% if p.swap %}<form method="post" action="/boxes/merge" style="display:inline"><input type="hidden" name="keep" value="{{ p.goes.id }}"><input type="hidden" name="goes" value="{{ p.keep.id }}"><button class="ghost">Merge into {{ p.goes.path }}</button></form>{% endif %}
+<form method="post" action="/boxes/not-same" style="display:inline"><input type="hidden" name="a" value="{{ p.keep.id }}"><input type="hidden" name="b" value="{{ p.goes.id }}"><button class="ghost">Not the same</button></form></p>
+{% endfor %}{% else %}<p class="muted">No look-alike boxes.</p>{% endif %}
+</div>
+
+<div class="box" id="backups"><h2>Backups</h2>
+<p class="muted">A copy of your library is made before every import, every weekly check and every upgrade, and once a day while posts are being read. The newest 7 are kept, plus one per month, in <code>{{ backups_dir }}</code>.</p>
+<form method="post" action="/settings/backup" style="display:inline"><button>Back up now</button></form>
+{% if backups %}<p>Newest: {% for b in backups[:3] %}<code>{{ b }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% if backups|length > 3 %} and {{ backups|length - 3 }} more{% endif %}.</p>{% endif %}
+<p class="muted">To go back to a backup: close the sorter, then run <code>py -m sorter restore --list</code> and <code>py -m sorter restore &lt;file&gt;</code>.</p>
+<form method="post" action="/settings/save">
+<label>Also copy each backup to this folder (a OneDrive folder, say; leave empty for none)</label>
+<input type="text" name="backup_dir" value="{{ settings.backup_dir }}" placeholder="C:\Users\you\OneDrive\sorter-backups">
+<h3>Claude prices, for the rough monthly cost</h3>
+<div class="two"><div><label>Dollars per million input tokens</label><input type="text" name="price_input" value="{{ settings.price_input }}"></div>
+<div><label>Dollars per million output tokens</label><input type="text" name="price_output" value="{{ settings.price_output }}"></div>
+<div><label>Dollars per web search</label><input type="text" name="price_search" value="{{ settings.price_search }}"></div></div>
+<h3 id="tmdb">Where to watch (films and series)</h3>
+<p class="muted">Optional. Paste your free TMDB key (the "API Key", v3) to look up where a film or series streams. It stays on this PC. Without it, "where to watch" stays as the AI read it.</p>
+<div class="two"><div><label>TMDB API key</label><input type="password" name="tmdb_api_key" value="{{ settings.tmdb_api_key }}" autocomplete="off"></div>
+<div><label>Country for streaming services (two letters)</label><input type="text" name="tmdb_region" value="{{ settings.tmdb_region }}" maxlength="2"></div></div>
+<h3 id="igdb">Videogame covers (IGDB)</h3>
+<p class="muted">Optional. With these two free codes, Videogames posts get their real box cover on the phone. They stay on this PC. Without them, games keep the post's own picture.</p>
+<ol class="muted">
+<li>Sign in at dev.twitch.tv/console with a Twitch account. Twitch asks you to turn on two-factor login first.</li>
+<li>Press "Register Your Application". Name: anything, like "my saves covers". OAuth Redirect URL: http://localhost. Category: Application Integration. Client type: Confidential. Press Create.</li>
+<li>Press "Manage" on the new app. Copy the Client ID below. Press "New Secret" and copy it below.</li>
+<li>Press Save. Press Understand all on the home page. Covers come in at the end of that run. Then press Publish.</li>
+</ol>
+<div class="two"><div><label>IGDB Client ID</label><input type="text" name="igdb_client_id" value="{{ settings.igdb_client_id }}" autocomplete="off"></div>
+<div><label>IGDB Client Secret</label><input type="password" name="igdb_client_secret" value="{{ settings.igdb_client_secret }}" autocomplete="off"></div></div>
+<h3 id="recipes">Recipes</h3>
+<p class="muted">Every post read as a recipe gets its own .md file here, kept up to date when you edit it. Leave empty for {{ recipes.default }}. Any synced folder works (OneDrive, Google Drive).</p>
+<label>Recipe files folder</label>
+<input type="text" name="recipes_dir" value="{{ settings.recipes_dir }}" placeholder="{{ recipes.default }}">
+<p class="muted">{{ recipes.count }} recipe file{{ "" if recipes.count == 1 else "s" }} in {{ recipes.folder }}.
+{% if recipes.doc.set_up %}Recipes Google Doc: <a href="{{ recipes.doc.url }}" target="_blank" rel="noopener">open it</a>{% if recipes.doc.last_ok %}, last updated {{ recipes.doc.last_ok|date }} ({{ recipes.doc.count }} recipes){% endif %}.{% if recipes.doc.last_error %} Last try failed: {{ recipes.doc.last_error }}{% endif %}
+{% else %}Recipes Google Doc: not set up. Run <code>py -m sorter recipes-doc setup</code> once (see the README, "Recipes Google Doc").{% endif %}</p>
+<p><button>Save settings</button></p></form>
+<p class="muted">This month: {{ "{:,}".format(credits.input_tokens) }} tokens in, {{ "{:,}".format(credits.output_tokens) }} out, {{ credits.requests }} requests{% if credits.searches %}, {{ credits.searches }} web searches{% endif %}: about ${{ "%.2f"|format(credits.cost) }}.</p>
+</div>
+
+<div class="box" id="update"><h2>Update the sorter</h2>
+<p class="muted">Gets the newest version from GitHub, installs anything new it needs, and restarts. If posts are being read, the post in progress is finished first and reading carries on after the restart. If the update can't be applied cleanly, nothing changes.</p>
+{% if update_state %}<p>{{ update_state }}</p>{% endif %}
+<form method="post" action="/settings/update"><button>Update and restart</button></form></div>
+
+<div class="box"><h2>Phone dashboard</h2>
+<p class="muted">A read-only copy of your boxes for your phone. Untick "Show on phone dashboard" on a box to keep it off.</p>
+<form method="post" action="/publish" style="display:inline"><button>Publish to phone</button></form>
+<form method="post" action="/publish/build" style="display:inline"><button class="ghost">Preview here</button></form></div>
+
+<div class="box" id="import"><h2>Import your Instagram export</h2>
+<p class="muted">In Instagram: Accounts Center → Your information and permissions → Download your information. Choose JSON. Drop the zip here. Re-importing a newer export is safe.</p>
+<form method="post" action="/import" enctype="multipart/form-data"><input type="file" name="export" accept=".zip" required> <button>Import</button></form></div>
+{% endblock %}

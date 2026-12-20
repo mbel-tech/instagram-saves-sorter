@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="crumbs"><a href="/collections/{{ collection.id }}">{{ collection.name }}</a></div>
+<h1>Check these are still open</h1>
+{% if st and st.running and st.box == collection.id %}
+<p class="box">Asking … {{ st.done }} of {{ st.total }} done, {{ st.closed }} closed so far. Reload to see more.</p>
+{% else %}
+{% if st and st.box == collection.id %}<p class="box{% if st.error %} error{% endif %}">Last check: {{ st.done }} of {{ st.total }} asked, {{ st.closed }} found closed{% if st.closed %} (they are under <a href="/needs-a-look">Needs a look</a>){% endif %}.{% if st.error %} It stopped: {{ st.error }}{% endif %}</p>{% endif %}
+{% if n %}
+<p>Claude would search the web for each of the <strong>{{ n }}</strong> places in {{ collection.name }} (and its sub-boxes) that haven't been asked in the last three months, to see whether any has closed for good.</p>
+<p>This uses Claude credits: about <strong>${{ "%.3f"|format(each) }}</strong> a place, so roughly <strong>${{ "%.2f"|format(total) }}</strong> at most. Places found closed show up under Needs a look with the page that says so. Nothing is changed on the cards.</p>
+<form method="post"><button>Check {{ n }} places</button> <a class="ghost" href="/collections/{{ collection.id }}">Not now</a></form>
+{% else %}<p>Every place here was asked in the last three months (or is already marked closed).</p>{% endif %}
+{% endif %}
+{% endblock %}

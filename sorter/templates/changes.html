@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Recent changes</h1>
+<p class="muted">The last {{ batches|length }} changes made in bulk or by filing. Undo puts things back as they were (a backup is made first).</p>
+<table><tr><th>When</th><th>What</th><th>Posts</th><th></th></tr>
+{% for b in batches %}<tr{% if b.undone_at %} class="muted"{% endif %}><td>{{ b.at|date }}</td><td>{{ b.label }}</td><td>{{ b.posts }}</td>
+<td>{% if b.undone_at %}undone{% elif b.steps %}<form method="post" action="/changes/{{ b.id }}/undo"><button class="ghost">Undo</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="4" class="muted">No changes yet.</td></tr>{% endfor %}</table>
+{% endblock %}

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="crumbs"><a href="/inbox">To sort</a> ›</div>
+<h1>{{ group.title }} <span class="muted">({{ posts|length }})</span></h1>
+<form method="post" id="pick">
+<div class="row box" style="position:sticky;top:0;z-index:5">
+<button type="button" class="ghost" onclick="document.querySelectorAll('#pick input[name=ids]').forEach(c=>c.checked=!c.checked)">Flip the ticks</button>
+<select name="box_id" aria-label="Box to file into">{% if group.kind != "box" %}<option value="0">(choose a box)</option>{% endif %}{% for b in boxes %}<option value="{{ b.id }}" {% if b.id == group.box_id %}selected{% endif %}>{{ b.path }}</option>{% endfor %}</select>
+<button formaction="/bulk/file">File the ticked ones there</button>
+{% if group.kind in ("new", "type") %}<span class="muted">or</span><input type="hidden" name="type" value="{{ group.type }}"><input type="text" name="name" value="{{ group.new_name }}" style="width:12rem" aria-label="Name of the new box"><button formaction="/bulk/new">Make this box and file them</button>{% endif %}
+<input type="hidden" name="back" value="/inbox/group?key={{ group.key|urlencode }}"></div>
+<div class="grid">
+{% for p in posts %}<label class="card" style="display:block;cursor:pointer"><input type="checkbox" name="ids" value="{{ p.id }}" {% if group.kind in ("box", "new", "type") %}checked{% endif %}>
+{% if thumb(p.shortcode) %}<img src="{{ thumb(p.shortcode) }}" alt="" loading="lazy" style="width:100%;border-radius:6px">{% endif %}
+<div class="who"><a href="/posts/{{ p.id }}">{{ p.author or "unknown" }}</a></div><div class="muted">{{ p.saved_at|date }}</div>
+{% if p.summary %}<div>{{ p.summary }}</div>{% endif %}</label>
+{% endfor %}</div></form>
+{% endblock %}

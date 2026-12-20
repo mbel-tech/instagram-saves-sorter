@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Duplicates <span class="muted">({{ groups|length }})</span></h1>
+<p class="muted">Posts that look like the same thing. Pick the one to keep; the others fold into it (boxes, details, tags and dates move over) and are hidden. You can undo a merge from the hidden post's page.</p>
+{% for g in groups %}<form class="box" method="post" action="/duplicates/merge"><h3>{{ g.reason }}</h3>
+<div class="grid">{% for p in g.posts %}<label class="card"><input type="hidden" name="ids" value="{{ p.id }}">
+<input type="radio" name="keep" value="{{ p.id }}" {% if loop.first %}checked{% endif %}> Keep this one
+{% if thumb(p.shortcode) %}<img src="{{ thumb(p.shortcode) }}" alt="" loading="lazy" style="width:100%;border-radius:6px">{% endif %}
+<div class="who"><a href="/posts/{{ p.id }}">{{ p.author or "unknown" }}</a></div><div class="muted">saved {{ p.saved_at|date }}</div>
+{% if g.summaries[p.id] %}<div>{{ g.summaries[p.id] }}</div>{% endif %}</label>{% endfor %}</div>
+<p class="row"><button>Merge the others into the one I picked</button>
+<button class="ghost" formaction="/duplicates/dismiss">They are not the same</button></p></form>
+{% else %}<p class="muted">Nothing looks doubled right now. Duplicates show up here once posts have been understood or their cards filled in.</p>{% endfor %}
+{% endblock %}

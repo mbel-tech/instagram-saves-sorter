@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="crumbs">{% for a in crumbs %}<a href="/collections/{{ a.id }}">{{ a.name }}</a>{% if not loop.last %} › {% endif %}{% endfor %}</div>
+<h1>Reading list: {{ title }} <span class="muted">({{ items|length }})</span></h1>
+{% for field, values in groups.items() if values %}
+<div class="chips"><span class="muted">By {{ field }}:</span>
+{% for v, n in values %}<a class="chip {% if group == field and value|lower == v|lower %}on{% endif %}" href="?group={{ field|urlencode }}&value={{ v|urlencode }}">{{ v }} ({{ n }})</a>{% endfor %}
+{% if group == field %}<a class="chip" href="?">Show all</a>{% endif %}</div>
+{% endfor %}
+<table><tr><th>Resource</th><th>Kind</th><th>Topic</th><th>Cost</th><th>Status</th><th>From</th></tr>
+{% for it in items %}
+<tr><td>{% if it.link %}<a href="{{ it.link }}" target="_blank" rel="noopener noreferrer">{{ it.f.title or it.link }}</a>{% else %}{{ it.f.title or "No link yet" }}{% endif %}
+{% if it.post.summary %}<div class="muted">{{ it.post.summary }}</div>{% endif %}</td>
+<td>{{ it.f.kind }}</td><td>{{ it.f.topic }}</td><td>{{ it.f.cost }}</td>
+<td><form method="post" action="/posts/{{ it.post.id }}/status"><select name="status" onchange="this.form.submit()">
+<option value="" disabled {% if not it.f.status %}selected{% endif %}>Set…</option>
+{% for s in statuses %}<option value="{{ s }}" {% if it.f.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+</select><noscript><button>Save</button></noscript></form></td>
+<td><a href="/posts/{{ it.post.id }}">{{ it.post.author }}</a></td></tr>
+{% else %}<tr><td colspan="6" class="muted">No resources yet. Open a post's card and add its link.</td></tr>
+{% endfor %}</table>
+{% endblock %}

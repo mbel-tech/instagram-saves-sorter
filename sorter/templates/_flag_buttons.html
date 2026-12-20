@@ -1,0 +1,8 @@
+{% if f.check in ("wrong_box", "wrong_city") and f.detail.target %}<form method="post" action="/flags/{{ f.id }}/move"><input type="hidden" name="target_id" value="{{ f.detail.target.id }}"><button>Move to {{ f.detail.target.path }}</button></form>{% endif %}
+{% if f.check == "vote_unsure" %}{% for a in f.detail.answers %}<form method="post" action="/flags/{{ f.id }}/fix"><input type="hidden" name="value" value="{{ a }}"><button>Use "{{ a }}"</button></form>{% endfor %}{% endif %}
+{% if f.check == "address_differs" and f.detail.found %}<form method="post" action="/flags/{{ f.id }}/fix"><input type="hidden" name="value" value="{{ f.detail.found }}"><button>Use the address found</button></form>{% endif %}
+{% if f.check == "no_city" and f.detail.suggest %}<form method="post" action="/flags/{{ f.id }}/fix"><input type="hidden" name="value" value="{{ f.detail.suggest }}"><button>Use "{{ f.detail.suggest }}"</button></form>{% endif %}
+{% if f.check == "pick_match" %}{% for o in f.detail.options %}<form method="post" action="/flags/{{ f.id }}/pick"><input type="hidden" name="target_id" value="{{ loop.index0 }}"><button>{{ o.title }}{% if o.year %} ({{ o.year }}){% endif %}{% if o.creator or o.writer %}, {{ o.creator or o.writer }}{% endif %}</button></form>{% endfor %}{% endif %}
+{% if f.check == "may_be_closed" %}<form method="post" action="/flags/{{ f.id }}/closed"><button>Mark it closed</button></form>{% endif %}
+{% if f.check == "date_early" %}<form method="post" action="/flags/{{ f.id }}/next_year"><button>Move to {{ f.detail.year }}</button></form>{% endif %}
+<form method="post" action="/flags/{{ f.id }}/right"><button class="ghost">It's right</button></form>

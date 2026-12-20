@@ -1,0 +1,257 @@
+# Picture words: the sorter adds the best-matching ones (up to 3) to each save's search text.
+# One per line; edit freely. Lines starting with # are ignored.
+sofa
+armchair
+chair
+dining table
+desk
+bed
+lamp
+shelf
+bookcase
+rug
+curtains
+mirror
+house plant
+cactus
+vase
+candle
+cushions
+blanket
+kitchen
+bathroom
+bedroom
+living room
+garden
+balcony
+terrace
+staircase
+window
+fireplace
+wallpaper
+tiles
+wooden furniture
+marble
+concrete
+brick wall
+rattan
+ceramic tableware
+cafe
+restaurant
+bar
+bakery
+coffee
+latte art
+croissant
+pastry
+cake
+bread
+pizza
+pasta
+sushi
+ramen
+burger
+salad
+dessert
+ice cream
+cocktail
+wine
+beer
+cheese
+chocolate
+fruit
+market stall
+flea market
+food truck
+breakfast
+brunch
+beach
+sea
+lake
+river
+mountain
+forest
+park
+city street
+skyline
+bridge
+harbour
+island
+waterfall
+snow
+church
+cathedral
+museum
+art gallery
+castle
+palace
+temple
+shrine
+tower
+town square
+old town
+narrow alley
+canal
+train station
+hotel
+swimming pool
+sunset
+city at night
+rooftop
+viewpoint
+hiking trail
+boat
+tattoo
+tattoo flash sheet
+fine line tattoo
+blackwork tattoo
+colour tattoo
+traditional tattoo
+japanese tattoo
+floral tattoo
+tattoo on an arm
+tattoo studio
+sketch
+drawing
+illustration
+painting
+watercolour
+poster
+dress
+shirt
+t-shirt
+jacket
+coat
+trousers
+jeans
+skirt
+shoes
+sneakers
+boots
+handbag
+backpack
+jewellery
+ring
+necklace
+earrings
+watch
+sunglasses
+hat
+scarf
+knitwear
+sweater
+swimsuit
+perfume
+makeup
+lipstick
+skincare products
+nail art
+gym
+dumbbells
+barbell
+kettlebell
+yoga mat
+yoga pose
+running
+stretching
+pilates
+squat
+push-up
+home workout
+resistance band
+bicycle
+book
+stack of books
+bookshop
+library
+notebook
+laptop
+phone screenshot
+desk setup
+spreadsheet
+chart
+diagram
+slide with text
+handwriting
+magazine
+newspaper
+movie poster
+film still
+cinema
+tv series
+actor
+colour palette
+colour swatches
+pastel colours
+earth tones
+neon colours
+black and white photo
+red
+green
+blue
+yellow
+orange
+pink
+purple
+brown
+beige
+white
+black
+grey
+gold
+dog
+cat
+bird
+horse
+flowers
+roses
+tulips
+sunflowers
+tree
+autumn leaves
+spring blossom
+summer
+winter
+woman
+man
+couple
+group of friends
+child
+portrait
+selfie
+hands
+car
+motorcycle
+airplane
+map
+minimalist
+vintage
+retro
+rustic
+modern
+scandinavian design
+industrial style
+bohemian style
+japanese style
+cozy
+colourful
+luxury
+architecture
+interior design
+house exterior
+apartment
+cabin
+concert
+festival
+party
+dancing
+guitar
+vinyl records
+pottery
+knitting
+sewing
+embroidery
+crafts
+fish
+salmon
+aquarium

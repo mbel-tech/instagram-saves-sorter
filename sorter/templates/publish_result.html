@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block body %}
+{% if error %}<h1>Could not build the dashboard</h1><pre class="error" style="white-space:pre-wrap">{{ error }}</pre>
+{% else %}<h1>{% if url %}Phone dashboard published{% else %}Phone dashboard built{% endif %}</h1>
+<ul><li>{{ summary.posts }} posts</li><li>{{ summary.thumbs }} thumbnails{% if summary.missing_thumbs %} ({{ summary.missing_thumbs }} posts have none yet){% endif %}</li>
+<li>{{ summary.files }} files</li></ul>
+<p><a href="/dashboard/">Open the dashboard</a> to see it as your phone will.</p>
+{% if url %}<p>Online at <a href="{{ url }}" rel="noreferrer">{{ url }}</a>. It asks for your email code.</p>{% endif %}
+<p class="muted">{{ note }}</p>
+{% endif %}<p><a href="/">Back to collections</a></p>
+{% endblock %}

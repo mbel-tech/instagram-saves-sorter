@@ -1,0 +1,191 @@
+{
+  "_note": "Applied to collections when an import first brings them in. Edit freely; names match ignoring case and spaces. \"create\": true makes the box once if it is missing (with \"inside\", as a sub-box). \"auto_file\": true lets the AI put posts it reads into that box by itself. \"move_existing\": true moves an existing box into its \"inside\" box once. \"hide\": true hides a box once (AI leaves it alone, off the phone, out of the lists). \"about\": {\"city\": ..., \"country\": ...} (or just \"country\") says where the box's places are; set once on boxes that have none, editable on the box page.",
+  "boxes": {
+    "Altri posti": {
+      "type": "places"
+    },
+    "Milanazione": {
+      "inside": "Altri posti",
+      "about": {
+        "city": "Milan",
+        "country": "Italy",
+        "lat": 45.4642,
+        "lon": 9.19
+      }
+    },
+    "Copenagazione": {
+      "inside": "Altri posti",
+      "about": {
+        "city": "Copenhagen",
+        "country": "Denmark",
+        "lat": 55.6761,
+        "lon": 12.5683
+      }
+    },
+    "Oslasssion": {
+      "inside": "Altri posti",
+      "about": {
+        "city": "Oslo",
+        "country": "Norway",
+        "lat": 59.9139,
+        "lon": 10.7522
+      }
+    },
+    "Barcellonazione": {
+      "inside": "Altri posti",
+      "about": {
+        "city": "Barcelona",
+        "country": "Spain",
+        "lat": 41.3874,
+        "lon": 2.1686
+      }
+    },
+    "Romanazione": {
+      "inside": "Altri posti",
+      "about": {
+        "city": "Rome",
+        "country": "Italy",
+        "lat": 41.9028,
+        "lon": 12.4964
+      }
+    },
+    "Vancuverazione": {
+      "inside": "Altri posti",
+      "about": {
+        "city": "Vancouver",
+        "country": "Canada",
+        "lat": 49.2827,
+        "lon": -123.1207
+      }
+    },
+    "Berlinazione": {
+      "inside": "Altri posti",
+      "about": {
+        "city": "Berlin",
+        "country": "Germany",
+        "lat": 52.52,
+        "lon": 13.405
+      }
+    },
+    "Giapponesaziooone": {
+      "inside": "Altri posti",
+      "about": {
+        "country": "Japan"
+      }
+    },
+    "Danzicazione": {
+      "inside": "Altri posti",
+      "about": {
+        "city": "Gdańsk",
+        "country": "Poland",
+        "lat": 54.352,
+        "lon": 18.6466
+      }
+    },
+    "Triest": {
+      "inside": "Altri posti",
+      "about": {
+        "city": "Trieste",
+        "country": "Italy",
+        "lat": 45.6495,
+        "lon": 13.7768
+      }
+    },
+    "Koreazione": {
+      "inside": "Altri posti",
+      "about": {
+        "country": "South Korea"
+      }
+    },
+    "Study resources": {
+      "type": "resources"
+    },
+    "Claude tips": {
+      "type": "resources",
+      "inside": "Claude plugins, connectors and tips",
+      "move_existing": true
+    },
+    "Studio inspo": {
+      "leave_alone": true
+    },
+    "Poster inspo": {
+      "leave_alone": true,
+      "hide": true
+    },
+    "Dream house": {
+      "leave_alone": true
+    },
+    "Architecture": {
+      "create": true,
+      "inside": "Altri posti",
+      "auto_file": true
+    },
+    "Shops": {
+      "create": true,
+      "inside": "Altri posti",
+      "auto_file": true
+    },
+    "Restaurants": {
+      "create": true,
+      "inside": "Altri posti",
+      "auto_file": true
+    },
+    "DIY ideas and tutorials": {
+      "create": true,
+      "type": "diy",
+      "auto_file": true
+    },
+    "AI": {
+      "create": true,
+      "type": "resources",
+      "auto_file": true
+    },
+    "AI video tools": {
+      "inside": "AI",
+      "move_existing": true,
+      "auto_file": true
+    },
+    "Claude plugins, connectors and tips": {
+      "create": true,
+      "type": "resources",
+      "auto_file": true,
+      "inside": "AI",
+      "move_existing": true
+    },
+    "??": {
+      "hide": true
+    },
+    "Stuff": {
+      "hide": true
+    },
+    "Funny dogs": {
+      "hide": true
+    },
+    "Travel daydreams": {
+      "hide": true
+    },
+    "Food and recipes": {
+      "create": true,
+      "type": "recipes",
+      "auto_file": true
+    },
+    "Repos": {
+      "create": true,
+      "type": "resources",
+      "auto_file": true
+    },
+    "Videogames": {
+      "create": true,
+      "type": "games",
+      "auto_file": true
+    },
+    "Podcasts": {
+      "create": true,
+      "type": "podcasts",
+      "auto_file": true
+    },
+    "Profumi": {
+      "auto_file": true
+    }
+  }
+}

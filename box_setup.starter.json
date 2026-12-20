@@ -1,0 +1,17 @@
+{
+  "_note": "The starter setup, for someone with no Instagram collections: these boxes are made on the first start, and the AI files the posts it reads into them by itself (auto_file). To change it, copy this file to box_setup.json in the sorter's data folder and edit that copy (the format is described in box_setup.json and sorter/box_setup.py). You can also rename, move or delete boxes in the app at any time.",
+  "boxes": {
+    "Places": {"create": true, "type": "places", "auto_file": true},
+    "Food and recipes": {"create": true, "type": "recipes", "auto_file": true},
+    "Workouts": {"create": true, "type": "workouts", "auto_file": true},
+    "Shopping": {"create": true, "type": "shopping", "auto_file": true},
+    "Films and series": {"create": true, "type": "films_tv", "auto_file": true},
+    "Books": {"create": true, "type": "books", "auto_file": true},
+    "Videogames": {"create": true, "type": "games", "auto_file": true},
+    "Podcasts": {"create": true, "type": "podcasts", "auto_file": true},
+    "DIY ideas and tutorials": {"create": true, "type": "diy", "auto_file": true},
+    "Online resources": {"create": true, "type": "resources", "auto_file": true},
+    "AI": {"create": true, "type": "resources", "auto_file": true},
+    "Repos": {"create": true, "type": "resources", "auto_file": true}
+  }
+}

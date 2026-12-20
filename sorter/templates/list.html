@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block body %}
+{% if crumbs %}<div class="crumbs">{% for a in crumbs %}{% if not loop.last %}<a href="/collections/{{ a.id }}">{{ a.name }}</a> › {% endif %}{% endfor %}</div>{% endif %}
+<h1>{{ title }} <span class="muted">({{ posts|length }})</span></h1>
+{% if collection %}
+<div class="row"><span class="muted">Type: {{ type_labels.get(kind, kind) }}</span>
+{% if kind == "places" %}<a class="chip" href="/collections/{{ collection.id }}/map">Open the map</a>
+<a class="chip" href="/collections/{{ collection.id }}/export.kml{% if group == 'city' and value %}?city={{ value|urlencode }}{% endif %}" title="Import it in Google My Maps, or send it to a friend">Export for Google My Maps{% if group == 'city' and value %} ({{ value }}){% endif %}</a>{% endif %}
+{% if kind == "resources" %}<a class="chip" href="/collections/{{ collection.id }}/reading">Open the reading list</a>{% endif %}
+<a class="chip" href="/collections/{{ collection.id }}/export.csv">Export to spreadsheet</a></div>
+<form method="post" action="/collections/{{ collection.id }}/publish" class="row">
+<label><input type="checkbox" name="show" value="on" {% if on_phone %}checked{% endif %} onchange="this.form.submit()"> Show on phone dashboard</label>
+<noscript><button class="ghost">Save</button></noscript>
+<span class="muted">{% if hidden_above %}A box above this one is kept off the phone, so this one is too.{% else %}Unticked boxes, their sub-boxes and posts only in them stay off your phone.{% endif %}</span></form>
+<form method="post" action="/collections/{{ collection.id }}/leave-alone" class="row">
+<label><input type="checkbox" name="on" value="on" {% if alone_self %}checked{% endif %} {% if alone and not alone_self %}disabled checked{% endif %} onchange="this.form.submit()"> Leave alone</label>
+<noscript><button class="ghost">Save</button></noscript>
+<span class="muted">{% if alone and not alone_self %}A box above this one is left alone.{% else %}For inspiration boards: posts only in this box (and its sub-boxes) are never read by AI or checked for duplicates.{% endif %}</span></form>
+<form method="post" action="/collections/{{ collection.id }}/hide" class="row">
+<label><input type="checkbox" name="on" value="on" {% if hidden_self %}checked{% endif %} onchange="this.form.submit()"> Hide</label>
+<noscript><button class="ghost">Save</button></noscript>
+<span class="muted">Leaves it alone, keeps it off your phone, and takes it out of the box lists. Unhide it here or on the home page.</span></form>
+{% if kind in ("places", "tattoo_artists") or about %}<form method="post" action="/collections/{{ collection.id }}/about" class="row" style="max-width:640px">
+<span>This box is about</span> <input type="text" name="city" value="{{ about.city or "" }}" placeholder="City (or leave empty)" aria-label="City" style="width:11rem">
+<input type="text" name="country" value="{{ about.country or "" }}" placeholder="Country" aria-label="Country" style="width:9rem"><button class="ghost">Save</button>
+<span class="muted">{% if about.city and 'lat' not in about %}Couldn't find this city on the map yet.{% elif not about and about_above %}Inside a box about {{ about_above.city or about_above.country }}.{% else %}Places here far from it get a "Pin in another city" doubt.{% endif %}</span></form>{% endif %}
+{% if kind == "places" %}<p class="row"><a class="chip" href="/collections/{{ collection.id }}/still-open">Check these are still open{% if still_n %} ({{ still_n }}){% endif %}</a>
+{% if still and still.running and still.box == collection.id %}<span class="muted">Asking … {{ still.done }} of {{ still.total }}</span>{% endif %}</p>{% endif %}
+<form method="post" action="/collections/{{ collection.id }}/move" class="row" style="max-width:520px">
+<label>Move this box into <select name="parent_id"><option value="0" {% if not collection.parent_id %}selected{% endif %}>(top level)</option>
+{% for b in move_targets %}<option value="{{ b.id }}" {% if b.id == collection.parent_id %}selected{% endif %}>{{ b.path }}</option>{% endfor %}</select></label>
+<button class="ghost">Move</button></form>
+{% if kids %}<h3>Sub-boxes</h3><div class="chips">{% for k in kids %}<a class="chip" href="/collections/{{ k.id }}">{{ k.name }} ({{ k.count }})</a>{% endfor %}</div>{% endif %}
+<form class="row" method="post" action="/collections/{{ collection.id }}/children" style="max-width:420px">
+<input type="text" name="name" placeholder="New sub-box name" required><button class="ghost">Add sub-box</button></form>
+{% for field, values in groups.items() if values %}
+<h3>By {{ field.replace("_", " ") }}</h3><div class="chips">
+{% for v, n in values %}<a class="chip {% if group == field and value|lower == v|lower %}on{% endif %}" href="?group={{ field|urlencode }}&value={{ v|urlencode }}">{{ v }} ({{ n }})</a>{% endfor %}
+{% if group == field %}<a class="chip" href="?">Show all</a>{% endif %}</div>
+{% endfor %}
+{% endif %}
+{% if message %}<p class="box">{{ message }}</p>{% endif %}
+{% if filter_options %}<form method="post" action="/search/ask" class="row"><input type="text" name="question" placeholder="Ask in words: cafés in Copenhagen good for working" aria-label="Ask in words" style="width:26rem" required><button class="ghost">Ask</button><span class="muted">One small Claude call, a fraction of a cent.</span></form>
+<form method="get" action="/search" class="row box" aria-label="Search with filters">
+<input type="search" name="q" value="{{ filters.q or '' }}" placeholder="Words (optional)" aria-label="Words" style="width:14rem">
+<select name="type" aria-label="Type"><option value="">Any type</option>{% for k, l in filter_options.types %}<option value="{{ k }}" {% if filters.type == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+<select name="box" aria-label="Box"><option value="">Any box</option>{% for b in filter_options.boxes %}<option value="{{ b.id }}" {% if filters.box == b.id|string %}selected{% endif %}>{{ b.path }}</option>{% endfor %}</select>
+<select name="city" aria-label="City"><option value="">Any city</option>{% for c in filter_options.cities %}<option {% if filters.city == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+<select name="status" aria-label="Status"><option value="">Any status</option>{% for w in filter_options.statuses %}<option {% if filters.status == w %}selected{% endif %}>{{ w }}</option>{% endfor %}</select>
+<select name="year" aria-label="Year saved"><option value="">Any year saved</option>{% for y in filter_options.years %}<option {% if filters.year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}</select>
+<label><input type="checkbox" name="letgo" value="1" {% if filters.letgo %}checked{% endif %}> Only ones I let go</label>
+<button>Search</button>{% if filters %} <a href="/search">Clear</a>{% endif %}</form>
+{% if filters %}<p class="muted">{{ total }} found{% if total > posts|length %}, showing the newest {{ posts|length }}{% endif %}.</p>
+<form method="post" action="/search/save" class="row">{% for k, v in filters.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+<input type="text" name="name" placeholder="Name this search" required aria-label="Search name" style="width:12rem"><button class="ghost">Save this search</button></form>{% endif %}
+{% if saved_searches %}<div class="chips"><span class="muted">Saved:</span>{% for s in saved_searches %}<a class="chip" href="/search?{{ s.params|urlencode }}">{{ s.name }}</a><form method="post" action="/search/forget" style="display:inline"><input type="hidden" name="name" value="{{ s.name }}"><button class="ghost" aria-label="Forget {{ s.name }}" title="Forget">×</button></form>{% endfor %}</div>{% endif %}
+{% endif %}
+{% if picture_form %}<form class="row" method="post" action="/search/picture" enctype="multipart/form-data">
+<label>Search by picture <input type="file" name="picture" accept="image/*" required></label> <button class="ghost">Find look-alikes</button></form>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}{% endif %}
+{% if collection and posts %}<form method="post" action="/bulk/selected" id="sel" class="row box" style="position:sticky;top:0;z-index:5">
+<input type="hidden" name="here" value="{{ collection.id }}"><strong id="sel-n">0 ticked</strong>
+<select name="target" aria-label="Move to box"><option value="0">(move to …)</option>{% for b in file_targets %}<option value="{{ b.id }}">{{ b.path }}</option>{% endfor %}</select>
+<button name="action" value="move" class="ghost">Move</button>
+<input type="text" name="tag" placeholder="tag" style="width:8rem" aria-label="Tag"><button name="action" value="tag" class="ghost">Add tag</button>
+<button name="action" value="out" class="ghost">Take out of this box</button>
+<span class="muted">Undo on <a href="/changes">Recent changes</a>.</span></form>
+<script>document.addEventListener("change",(e)=>{if(e.target.name==="ids"){document.getElementById("sel-n").textContent=document.querySelectorAll('input[name=ids]:checked').length+" ticked"}})</script>{% endif %}
+<div class="grid" style="margin-top:1rem">
+{% for p in posts %}
+{% set prs = products.get(p.id, []) if products else [] %}
+{% if prs|length > 1 %}{% for pr in prs %}
+<div class="card product">{% if pr.image and thumb(pr.image[:-5]) %}<a href="/posts/{{ p.id }}#products"><img src="{{ thumb(pr.image[:-5]) }}" alt="{{ pr.name }}" loading="lazy" style="width:100%;border-radius:6px"></a>{% endif %}<div class="who"><a href="/posts/{{ p.id }}#products">{{ pr.name }}</a></div>
+{% if pr.brand or pr.price or pr.shop %}<div class="muted">{{ [pr.brand, pr.price, pr.shop]|select|join(" · ") }}</div>{% endif %}
+<div class="muted">{{ loop.index }} of {{ prs|length }} from <a href="/posts/{{ p.id }}">{{ p.author or "unknown" }}</a></div>
+<form method="post" action="/posts/{{ p.id }}/products/{{ pr.idx }}/status" class="chips" style="margin-top:.4rem" aria-label="Status of {{ pr.name }}">{% for w in buy_statuses %}<button name="status" value="{{ w }}" class="chip{% if pr.status == w %} on{% endif %}">{{ w }}</button>{% endfor %}</form>
+<div style="margin-top:.4rem"><a href="{{ p.url }}" target="_blank" rel="noopener">Open on Instagram</a></div></div>
+{% endfor %}{% else %}
+{% set pic = prs[0].image[:-5] if prs and prs[0].image else "" %}
+<div class="card">{% if collection %}<label style="float:right;margin:0"><input type="checkbox" name="ids" value="{{ p.id }}" form="sel" aria-label="Tick {{ p.author }}"></label>{% endif %}{% if pic and thumb(pic) %}<a href="/posts/{{ p.id }}"><img src="{{ thumb(pic) }}" alt="{{ prs[0].name }}" loading="lazy" style="width:100%;border-radius:6px"></a>{% elif thumb(p.shortcode) %}<a href="/posts/{{ p.id }}"><img src="{{ thumb(p.shortcode) }}" alt="" loading="lazy" style="width:100%;border-radius:6px"></a>{% endif %}<div class="who"><a href="/posts/{{ p.id }}">{{ p.author or "unknown" }}</a></div>
+<div class="muted">{{ p.saved_at|date }}</div>
+{% if p.summary %}<div>{{ p.summary }}</div>{% endif %}
+{% if row_statuses %}<form method="post" action="/posts/{{ p.id }}/status" class="chips" style="margin-top:.4rem" aria-label="Status">{% for w in row_statuses %}<button name="status" value="{{ w }}" class="chip{% if status_of.get(p.id) == w %} on{% endif %}">{{ w }}</button>{% endfor %}</form>{% endif %}
+<div style="margin-top:.4rem"><a href="{{ p.url }}" target="_blank" rel="noopener">Open on Instagram</a></div></div>
+{% endif %}
+{% else %}<p class="muted">Nothing here.</p>
+{% endfor %}</div>
+{% endblock %}

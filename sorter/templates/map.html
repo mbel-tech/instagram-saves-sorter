@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block head %}<link rel="stylesheet" href="/static/leaflet/leaflet.css"><script src="/static/leaflet/leaflet.js"></script>{% endblock %}
+{% block body %}
+<div class="crumbs">{% for a in crumbs %}<a href="/collections/{{ a.id }}">{{ a.name }}</a>{% if not loop.last %} › {% endif %}{% endfor %}</div>
+<h1>Map of {{ title }}</h1>
+{% if kids %}<div class="chips">{% for k in kids %}<a class="chip" href="/collections/{{ k.id }}/map">{{ k.name }}</a>{% endfor %}</div>{% endif %}
+{% if groups %}<div class="chips" id="cities"><button class="chip on" data-city="">All cities</button>{% for v, n in groups %}<button class="chip" data-city="{{ v }}">{{ v }} ({{ n }})</button>{% endfor %}</div>{% endif %}
+<div id="map" style="height:70vh;border-radius:10px;border:1px solid var(--line)"></div>
+<p class="muted" id="status"></p>
+<script>
+const map = L.map('map').setView([30, 10], 2);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
+const layer = L.layerGroup().addTo(map);
+let places = [];
+function esc(s){const d=document.createElement('div');d.textContent=s||'';return d.innerHTML;}
+function draw(city){
+  layer.clearLayers();
+  const shown = places.filter(p => !city || (p.city||'').toLowerCase() === city.toLowerCase());
+  const pts = [];
+  for (const p of shown){
+    pts.push([p.lat,p.lon]);
+    L.marker([p.lat,p.lon]).addTo(layer).bindPopup(
+      '<b>'+esc(p.name)+'</b><br>'+esc(p.summary)+'<br><a href="/posts/'+p.id+'">Card</a> · <a href="'+esc(p.url)+'" target="_blank" rel="noopener">Instagram</a>');
+  }
+  if (pts.length) map.fitBounds(pts, {padding:[30,30], maxZoom:15});
+  document.getElementById('status').textContent = shown.length + ' places on the map. Posts without coordinates are not shown: open a card and use "Find it on the map".';
+}
+fetch('/collections/{{ collection.id }}/places.json').then(r=>r.json()).then(d=>{places=d;draw('');});
+document.querySelectorAll('#cities .chip').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('#cities .chip').forEach(x=>x.classList.remove('on'));b.classList.add('on');draw(b.dataset.city);}));
+</script>
+{% endblock %}

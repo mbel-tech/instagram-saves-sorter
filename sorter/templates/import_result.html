@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block body %}
+{% if error %}<h1>Import failed</h1><p class="error">{{ error }}</p>
+{% else %}<h1>Import done</h1>
+<ul><li>{{ summary.new_posts }} new posts</li><li>{{ summary.existing_posts }} already in your library</li>
+<li>{{ summary.new_collections }} new collections</li><li>{{ summary.new_memberships }} posts added to collections</li>
+{% if skipped %}<li class="error">{{ skipped }} rows skipped (no post link found)</li>{% endif %}</ul>
+{% if set_up %}<p>Set up from your box setup: {{ set_up|join(", ") }}.</p>{% endif %}
+{% if started %}<p>Reading your new posts with AI has started in the background. Follow it on the home page.</p>{% endif %}
+{% endif %}<p><a href="/">Back to collections</a></p>
+{% endblock %}

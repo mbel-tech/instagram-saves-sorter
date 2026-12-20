@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "instagram-sorter"
+version = "0.4.0"
+description = "Private, local sorter for your Instagram saved posts"
+requires-python = ">=3.12"
+dependencies = ["fastapi>=0.110", "jinja2>=3.1", "python-multipart>=0.0.9", "uvicorn>=0.29",
+                "tzdata; sys_platform == 'win32'"]
+
+[project.optional-dependencies]
+ai = ["yt-dlp>=2026.12.12", "faster-whisper>=1.1", "av>=12", "rapidocr-onnxruntime>=1.2", "numpy>=1.26",
+      "pillow>=10.4", "anthropic>=2.0"]
+vision = ["fastembed>=0.4", "numpy>=1.26", "pillow>=10.4"]
+products = ["ultralytics>=8.3", "clip @ git+https://github.com/ultralytics/CLIP.git", "pillow>=10.4"]
+gdocs = ["google-auth-oauthlib>=1.2", "requests>=2.31"]
+dev = ["pytest>=8", "httpx>=0.27", "pillow>=10.4", "av>=12"]
+
+[tool.setuptools]
+packages = ["sorter", "sorter.publish"]
+
+[tool.setuptools.package-data]
+sorter = ["templates/*.html", "static/leaflet/*", "static/leaflet/images/*", "static/leaflet/markercluster/*", "dashboard/*", "dashboard/phone/*", "dashboard/tiles/*", "vision_words.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Stats</h1>
+<p>{{ st.total }} saves in all{% if st.saved_again %}, {{ st.saved_again }} of them things you had already saved{% endif %}.</p>
+<h2>Saves per week (last 26 weeks)</h2>
+<div role="img" aria-label="Saves per week" style="display:flex;align-items:flex-end;gap:3px;height:140px;border-bottom:1px solid var(--line)">
+{% for wk, n in st.weeks %}<div title="Week of {{ wk }}: {{ n }}" style="flex:1;background:#2457d6;border-radius:3px 3px 0 0;height:{{ (n / st.top * 100) if st.top else 0 }}%;min-height:{{ 2 if n else 0 }}px"></div>{% endfor %}
+</div>
+<p class="muted">{{ st.weeks[0][0] }} to {{ st.weeks[-1][0] }}</p>
+<div class="two">
+<div><h2>Accounts you save most</h2><ol>{% for a, n in st.authors %}<li>@{{ a }} ({{ n }})</li>{% endfor %}</ol></div>
+<div><h2>Boxes growing fastest (30 days)</h2><ol>{% for b, n in st.growing %}<li>{{ b }} (+{{ n }})</li>{% else %}<li class="muted">Nothing new this month.</li>{% endfor %}</ol></div>
+</div>
+<p><a href="/still-want">Still want it?</a> · <a href="/spot-check">Spot check</a></p>
+{% endblock %}

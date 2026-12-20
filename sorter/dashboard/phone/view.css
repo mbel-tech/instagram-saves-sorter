@@ -1,0 +1,44 @@
+:root{--bg:#fff;--ink:#16181d;--muted:#5b616e;--chip:#f1f2f5;--line:#eceef2;--sheet:#fff;
+  --keep:#e6f4ea;--keep-ink:#1e7a3a;--done:#e8eefc;--done-ink:#2a5bd7;--bin:#fde8e8;--bin-ink:#c0392b}
+@media (prefers-color-scheme:dark){:root{--bg:#121418;--ink:#f2f3f5;--muted:#a3a9b5;--chip:#22262d;--line:#22262d;
+  --sheet:#1b1e24;--keep:#163323;--keep-ink:#7fd69a;--done:#1a2747;--done-ink:#8fb0ff;--bin:#3a1a1a;--bin-ink:#ff9a8f}}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);
+  font:16px -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;-webkit-text-size-adjust:100%}
+header{padding:calc(env(safe-area-inset-top) + 14px) 16px 6px}
+h1{margin:0;font-size:28px;font-weight:800}.upd{font-size:12px;color:var(--muted)}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:6px 16px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:0;background:var(--chip);color:var(--ink);border-radius:20px;padding:7px 12px;font-size:14px}
+.chip.on{background:var(--ink);color:var(--bg)}
+.row{display:flex;gap:12px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line)}
+.row img,.row .ph{width:52px;height:74px;border-radius:7px;object-fit:cover;background:var(--chip);flex:none}
+.row .t{flex:1;min-width:0}.row b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row small{color:var(--muted);font-size:12px}
+.ib{border:0;background:var(--chip);color:var(--ink);border-radius:10px;width:40px;height:40px;font-size:18px;flex:none}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:2px}
+.grid button{border:0;padding:0;aspect-ratio:1;background:var(--chip) center/cover no-repeat;position:relative}
+.grid button span{position:absolute;left:4px;right:4px;bottom:4px;font-size:11px;color:#fff;text-align:left;
+  text-shadow:0 1px 3px rgba(0,0,0,.7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#map{height:calc(100vh - 150px);min-height:300px}
+.pin{width:30px;height:30px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#e5484d;border:2px solid #fff;
+  box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.empty{padding:40px 16px;color:var(--muted);text-align:center}
+.veil{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:1000}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:1001;background:var(--sheet);border-radius:20px 20px 0 0;
+  padding:14px 16px calc(env(safe-area-inset-bottom) + 16px);max-height:85vh;overflow:auto;box-shadow:0 -6px 30px rgba(0,0,0,.3)}
+.sheet img{width:100%;max-height:45vh;object-fit:cover;border-radius:12px;background:var(--chip)}
+.sheet h2{margin:10px 0 2px;font-size:19px}.sheet p{margin:0;color:var(--muted);font-size:13px}
+.acts{display:flex;gap:8px;margin-top:14px}.acts button{flex:1;border:0;border-radius:12px;padding:13px 0;font-weight:700;font-size:15px}
+.k{background:var(--keep);color:var(--keep-ink)}.d{background:var(--done);color:var(--done-ink)}.x{background:var(--bin);color:var(--bin-ink)}
+.ig{display:block;width:100%;margin-top:12px;border:0;background:none;color:var(--done-ink);font-size:15px;padding:8px}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 20px);transform:translateX(-50%);z-index:1002;
+  background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:20px;font-size:14px}
+.toggle{display:flex;gap:6px;padding:4px 16px 0}
+.deck{margin:8px 16px 0;padding:10px;border-radius:18px;background:var(--sheet);box-shadow:0 2px 14px rgba(0,0,0,.12);
+  transition:transform .15s;touch-action:pan-y}
+.deck img,.deck .ph{width:100%;max-height:44vh;object-fit:cover;border-radius:12px;background:var(--chip);display:block}
+.deck .ph{height:40vh}.deck h2{margin:10px 2px 2px;font-size:19px}.deck p{margin:0 2px;color:var(--muted);font-size:13px}
+.deck .sum{margin-top:6px;color:var(--ink);font-size:14px}
+.deck.toyes{box-shadow:0 0 0 3px var(--keep-ink)}.deck.toskip{box-shadow:0 0 0 3px var(--muted)}
+.yes{display:block;width:calc(100% - 32px);margin:12px 16px 2px;border:0;border-radius:14px;padding:15px 10px;
+  background:var(--keep);color:var(--keep-ink);font-weight:800;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.deckacts{padding:0 16px}

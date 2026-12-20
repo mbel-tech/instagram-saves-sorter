@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block head %}<style>
+.pg{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:.7rem}
+.pick{position:relative;display:block;cursor:pointer;margin:0;color:var(--ink);font-size:.85em}
+.pick input{position:absolute;opacity:0}
+.pick .pic{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;background:#e8eaee}
+.pick .tick{position:absolute;top:6px;left:6px;width:26px;height:26px;border-radius:6px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}
+.pick .tick::after{content:"✓"}
+.pick:has(input[type=checkbox]:not(:checked)) .pic{opacity:.35}
+.pick:has(input[type=checkbox]:not(:checked)) .tick{background:#fff;color:#b45309;border:1px solid #f0c48a}
+.pick:has(input[type=checkbox]:not(:checked)) .tick::after{content:"–"}
+.pick:has(input:focus-visible) .pic{outline:3px solid var(--accent)}
+.pick .sum{color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.big{font-size:1.1rem;padding:.7rem 1.3rem;border-radius:10px}
+.ig{background:#fff;color:#b45309;border-color:#f0c48a}
+.low{background:transparent;color:var(--muted);border-color:transparent}
+kbd{font:600 .75em ui-monospace,monospace;background:rgba(0,0,0,.08);border-radius:4px;padding:.05rem .35rem}
+button kbd{background:rgba(255,255,255,.25)}.ig kbd,.low kbd{background:rgba(0,0,0,.08)}
+</style>{% endblock %}
+{% block body %}
+<div class="crumbs"><a href="/inbox">To sort</a> ›</div>
+{% if ended or not p %}
+<div class="box" style="max-width:640px">
+{% if not ended and skipped %}<h1>Only skipped posts are left here</h1>{% elif not ended %}<h1>Every post with an AI box is sorted</h1>{% else %}<h1>Done for now</h1>{% endif %}
+<p style="font-size:1.1rem">Filed {{ f }}, ignored {{ i }}, {{ l }} left for later.</p>
+{% if skipped and not ended %}<p>You skipped {{ skipped }} {{ "post" if skipped == 1 else "posts" }}. They stay in To sort.</p>
+<div class="row" style="margin-bottom:.6rem"><form method="post" action="/sort/skipped" style="margin:0"><input type="hidden" name="what" value="box"><input type="hidden" name="do" value="again"><button>Show the skipped ones again</button></form>
+<form method="post" action="/sort/skipped" style="margin:0" onsubmit="return confirm('Ignore the {{ skipped }} skipped posts? Undo is on Recent changes.')"><input type="hidden" name="what" value="box"><input type="hidden" name="do" value="ignore"><button class="ig">Ignore the {{ skipped }} skipped</button></form></div>{% endif %}
+{% if u and not ended %}<form method="post" action="/sort/undo" style="margin:.5rem 0"><input type="hidden" name="u" value="{{ u }}"><input type="hidden" name="f" value="{{ f }}"><input type="hidden" name="i" value="{{ i }}"><input type="hidden" name="l" value="{{ l }}"><button class="ghost">Undo the last page</button></form>{% endif %}
+<div class="row">{% if ended %}<form method="get" action="/sort" style="margin:0"><button>Next {{ size }}</button></form>{% endif %}{% if not ended and p is none %}<a class="chip" href="/sort/hard">Sort the hard ones</a>{% endif %}
+<a class="chip" href="/inbox">Back to To sort</a> <a class="chip" href="/changes">Recent changes</a></div></div>
+{% else %}
+{% set g = p.group %}
+<form method="post" action="/sort/file" id="pg">
+<div class="row" style="justify-content:space-between"><span style="font-weight:600">{{ g.title[7:] }} · {{ "{:,}".format(g.count) }} left for this box{% if p.pages > 1 %} ({{ p.pages }} pages){% endif %}</span>
+<span class="row"><input type="number" name="size" value="{{ size }}" min="1" max="100" form="sizeform" style="width:4.5rem;padding:.3rem" aria-label="Posts at a time"><button class="ghost" form="sizeform">Show</button><span class="muted">posts at a time</span>
+<a href="/sort/end?f={{ f }}&i={{ i }}&l={{ l }}" style="margin-left:1rem">End</a></span></div>
+<h1 style="margin-top:.5rem">These {{ posts|length }} → <span style="color:var(--accent)">{{ box.name }}</span>?</h1>
+<p class="muted">Click a picture to leave it out. Left-out posts stay in To sort and come back later.</p>
+<input type="hidden" name="box_id" value="{{ g.box_id }}"><input type="hidden" name="key" value="{{ g.key }}">
+<input type="hidden" name="f" value="{{ f }}"><input type="hidden" name="i" value="{{ i }}"><input type="hidden" name="l" value="{{ l }}"><input type="hidden" name="u" value="{{ u }}">
+<div class="pg">
+{% for x in posts %}<input type="hidden" name="all" value="{{ x.id }}"><label class="pick"><input type="checkbox" name="ids" value="{{ x.id }}" checked>
+{% if thumb(x.shortcode) %}<img class="pic" src="{{ thumb(x.shortcode) }}" alt="" loading="lazy">{% else %}<span class="pic"></span>{% endif %}<span class="tick"></span>
+<span style="display:block;margin-top:.25rem;font-weight:600">{{ x.author or "post" }}</span>{% if x.summary %}<span class="sum">{{ x.summary }}</span>{% endif %}
+<a href="{{ x.url }}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Instagram</a></label>
+{% endfor %}</div>
+<div class="row" style="margin-top:1.2rem">
+<button class="big" id="file">File <span data-n="on">{{ posts|length }}</span> in {{ box.name }} <kbd>Enter</kbd></button>
+<button class="ig" name="ignore_rest" value="1" id="filerest" hidden>File <span data-n="on">{{ posts|length }}</span>, ignore the other <span data-n="off">0</span> <kbd>X</kbd></button>
+<button class="ig" formaction="/sort/ignore" id="ignoreall" onclick="return confirm('Ignore all ' + boxes.length + ' on this page? Undo is on Recent changes.')">Ignore these {{ posts|length }}</button>
+<button class="ghost" formaction="/sort/skip" id="skip">Next {{ size }} (skip these) <kbd>S</kbd></button>
+{% if u %}<button class="low" formaction="/sort/undo" id="undo">Undo last page <kbd>Z</kbd></button>{% endif %}
+</div></form>
+<form method="get" action="/sort" id="sizeform"><input type="hidden" name="key" value="{{ g.key }}"><input type="hidden" name="f" value="{{ f }}"><input type="hidden" name="i" value="{{ i }}"><input type="hidden" name="l" value="{{ l }}"></form>
+<p class="muted" style="font-size:.85em">Every filing and Ignore can be undone on <a href="/changes">Recent changes</a>. Filing changes the sorter only, never Instagram.</p>
+<script>
+const form=document.getElementById("pg"),boxes=[...form.querySelectorAll('input[name=ids]')];
+function count(){const on=boxes.filter(b=>b.checked).length,off=boxes.length-on;
+form.querySelectorAll('[data-n=on]').forEach(e=>e.textContent=on);form.querySelectorAll('[data-n=off]').forEach(e=>e.textContent=off);
+document.getElementById("filerest").hidden=off===0;document.getElementById("file").hidden=false;}
+boxes.forEach(b=>b.addEventListener("change",count));count();
+document.addEventListener("keydown",(e)=>{if(e.ctrlKey||e.metaKey||e.altKey||e.repeat)return;const t=e.target.tagName;if(t==="INPUT"&&e.target.type!=="checkbox"||t==="TEXTAREA"||t==="SELECT")return;
+if(e.key==="Enter"&&(t==="A"||t==="BUTTON"))return;
+const k=e.key.toLowerCase();let b=null;
+if(k==="enter")b=document.getElementById("file");else if(k==="x"&&!document.getElementById("filerest").hidden)b=document.getElementById("filerest");
+else if(k==="s")b=document.getElementById("skip");else if(k==="z")b=document.getElementById("undo");
+if(b){e.preventDefault();b.click()}});
+</script>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Needs a look ({{ look_count }})</h1>
+<p class="muted">Things the sorter isn't sure about. <strong>It's right</strong> keeps the card as it is (the field becomes yours, so nothing automatic changes it). <strong>Ignore</strong> hides the doubt until what it was about changes.</p>
+{% if running %}<p class="box">Checking your posts for the first time. Reload in a minute.</p>
+{% elif first_counts and first_counts.error %}<p class="box error">The first check stopped: {{ first_counts.error }}</p>{% endif %}
+{% if names %}<details class="box" id="names" open><summary><strong>Same name, different spellings ({{ names|length }})</strong></summary>
+<p class="muted">Use one spelling for all of them: the cards are changed in one go (undo under <a href="/changes">Changes</a>), and later reads use it too.</p>
+{% for n in names %}<div class="row" style="border-top:1px solid var(--line);padding:.5rem 0"><span>{{ n.label }}: {% for v, c in n.variants %}<strong>{{ v }}</strong> ({{ c }}){% if not loop.last %}, {% endif %}{% endfor %}</span>
+{% for v, c in n.variants %}<form method="post" action="/tidy/{{ n.id }}/use"><input type="hidden" name="value" value="{{ v }}"><button{% if not loop.first %} class="ghost"{% endif %}>Use "{{ v }}" for all</button></form>{% endfor %}
+<form method="post" action="/tidy/{{ n.id }}/decline"><button class="ghost">Not the same</button></form></div>{% endfor %}</details>{% endif %}
+{% for g in groups %}
+<details class="box" {% if not g.collapsed %}open{% endif %}><summary><strong>{{ g.title }} ({{ g.flags|length }})</strong>
+<form method="post" action="/needs-a-look/ignore-all" style="display:inline;margin-left:1rem" onsubmit="return confirm('Ignore all {{ g.flags|length }} of these?')"><input type="hidden" name="check" value="{{ g.check }}"><button class="ghost">Ignore all of these</button></form></summary>
+{% for f in g.flags[:300] %}
+<div class="row" style="border-top:1px solid var(--line);padding:.6rem 0;align-items:flex-start">
+{% if thumb(f.shortcode) %}<a href="/posts/{{ f.post_id }}"><img src="{{ thumb(f.shortcode) }}" alt="" width="72" height="72" style="object-fit:cover;border-radius:6px"></a>{% endif %}
+<div style="flex:1;min-width:220px"><a href="/posts/{{ f.post_id }}"><strong>{{ f.author or "post" }}</strong></a> <span class="muted">{{ f.summary[:120] }}</span>
+<div>{{ f.message }}</div>
+{% if f.detail.url %}<div class="muted"><a href="{{ f.detail.url }}" target="_blank" rel="noopener noreferrer">Source</a></div>{% endif %}
+<div class="row" style="margin-top:.4rem">
+{% include "_flag_buttons.html" %}
+{% if f.field %}<form method="post" action="/flags/{{ f.id }}/fix" class="row"><input type="text" name="value" placeholder="Fix: type the right {{ f.detail.label or f.field }}" style="width:16rem" aria-label="Fix {{ f.field }}"><button class="ghost">Fix</button></form>{% endif %}
+<form method="post" action="/flags/{{ f.id }}/ignore"><button class="ghost">Ignore</button></form>
+</div></div></div>
+{% endfor %}{% if g.flags|length > 300 %}<p class="muted">… and {{ g.flags|length - 300 }} more. Answer these first, or ignore them all.</p>{% endif %}
+</details>
+{% else %}{% if not running and not names %}<p>Nothing needs a look right now.</p>{% endif %}
+{% endfor %}
+<form method="post" action="/tidy/refresh"><button class="ghost">Look for different spellings again</button></form>
+{% endblock %}

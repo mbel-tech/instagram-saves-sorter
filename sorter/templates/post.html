@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block body %}
+{% if thumb(post.shortcode) %}<img src="{{ thumb(post.shortcode) }}" alt="" style="float:right;max-width:160px;border-radius:8px">{% endif %}
+<h1>{{ post.author or "Saved post" }}</h1>
+{% if into %}<div class="box"><strong>Merged into <a href="/posts/{{ into.id }}">{{ into.author or "another post" }}</a>.</strong>
+It is hidden from your boxes and search.
+<form method="post" action="/posts/{{ post.id }}/unmerge" style="display:inline"><button class="ghost">Undo the merge</button></form></div>{% endif %}
+{% if merged_here %}<div class="box"><strong>Merged into this:</strong>
+{% for m in merged_here %}<div class="row"><a href="/posts/{{ m.id }}">{{ m.author or "a post" }}</a> <span class="muted">saved {{ m.saved_at|date }}</span>
+<form method="post" action="/posts/{{ m.id }}/unmerge" style="display:inline"><button class="ghost">Undo</button></form></div>{% endfor %}</div>{% endif %}
+{% if matches %}<div class="box"><strong>You saved this before:</strong>
+{% for m in matches %}<div class="row"><a href="/posts/{{ m.id }}">{{ m.author or "a post" }}</a> <span class="muted">saved {{ m.saved_at|date }}</span>
+<form method="post" action="/duplicates/merge" style="display:inline"><input type="hidden" name="keep" value="{{ m.id }}"><input type="hidden" name="ids" value="{{ m.id }}"><input type="hidden" name="ids" value="{{ post.id }}"><button class="ghost">Merge this into that one</button></form>
+<form method="post" action="/duplicates/dismiss" style="display:inline"><input type="hidden" name="ids" value="{{ m.id }}"><input type="hidden" name="ids" value="{{ post.id }}"><button class="ghost">Not the same</button></form></div>{% endfor %}</div>{% endif %}
+{% if post.gone %}<p><span class="chip" style="border-color:#b00020;color:#b00020">No longer on Instagram</span>
+<span class="muted">Instagram gave nothing back twice, a week apart: it was deleted or made private. The card is kept; it is no longer tried automatically. Use the button below to try again.</span></p>
+{% elif post.empty_at %}<p class="muted">Instagram gave nothing back for this post on {{ post.empty_at|date }}. It is tried once more a week later; if that is empty too, it is marked as no longer on Instagram.</p>{% endif %}
+{% if message %}<p class="box">{{ message }}</p>{% endif %}
+{% if let_go %}<p class="box">You let this one go: it's hidden from your boxes and the phone. <form method="post" action="/posts/{{ post.id }}/bring-back" style="display:inline"><button>Bring it back</button></form></p>{% endif %}
+{% if saved_times > 1 %}<p><span class="chip">saved {{ saved_times }} times</span></p>{% endif %}
+{% if flags %}<div class="box" style="border-color:#d4a72c"><h2>Needs a look</h2>{% for f in flags %}
+<div class="row" style="margin:.3rem 0"><strong>{{ f.title }}:</strong> {{ f.message }}
+{% include "_flag_buttons.html" %}
+<form method="post" action="/flags/{{ f.id }}/ignore"><button class="ghost">Ignore</button></form></div>{% endfor %}</div>{% endif %}
+{% if hidden_from %}<p class="muted">{% for h in hidden_from %}Taken out of {{ h.name }} in the sorter (Instagram is not changed; imports and auto-filing won't put it back). <form method="post" action="/posts/{{ post.id }}/unhide" style="display:inline"><input type="hidden" name="collection_id" value="{{ h.id }}"><button class="ghost">Undo</button></form> {% endfor %}</p>{% endif %}
+<p class="row"><a href="{{ post.url }}" target="_blank" rel="noopener">Open on Instagram</a>
+<span class="muted">saved {{ post.saved_at|date }} · type: {% for k in kinds %}{{ type_labels[k] }}{% if not loop.last %}, {% endif %}{% else %}none yet{% endfor %}</span></p>
+<div class="box"><h2>Understand it with AI</h2>
+{% if analysis and analysis.status == "failed" %}<p><strong>Last try failed:</strong> {{ analysis.error }}</p>{% endif %}
+{% if analysis and analysis.status == "done" %}{% if analysis.suggested_type not in ("", "none") %}<p>Claude thinks this is: <strong>{{ type_labels.get(analysis.suggested_type, analysis.suggested_type) }}</strong>{% if analysis.suggested_box %}, and it fits your box <em>{{ analysis.suggested_box }}</em>{% endif %}.</p>{% endif %}
+<div class="row">{% for b in fits %}<form method="post" action="/posts/{{ post.id }}/accept" style="display:inline" data-key="{{ loop.index }}"><input type="hidden" name="action" value="box"><input type="hidden" name="collection_id" value="{{ b.id }}">{% if in_inbox %}<input type="hidden" name="next" value="1">{% endif %}<button>{% if in_inbox %}<kbd>{{ loop.index }}</kbd> {% endif %}Put it in {{ b.path }}</button></form>{% endfor %}
+{% set nb = analysis.new_box_name or type_labels.get(analysis.suggested_type, "") %}
+{% if not nb_box and (nb and analysis.suggested_type != "none" or analysis.new_box_name) %}<form method="post" action="/posts/{{ post.id }}/accept" style="display:inline"><input type="hidden" name="action" value="new"><input type="hidden" name="name" value="{{ nb }}"><input type="hidden" name="type" value="{{ analysis.suggested_type if analysis.suggested_type in type_labels else 'none' }}"><button class="ghost">Make a box "{{ nb }}" and put it there</button></form>{% endif %}</div>
+{% if analysis.new_box_why %}<p class="muted">{{ analysis.new_box_why }}</p>{% endif %}{% endif %}
+{% if analysis and analysis.status == "done" %}<form method="post" action="/posts/{{ post.id }}/reread" class="row"><input type="text" name="hint" placeholder="Hint, e.g. it's the bar, not the hotel" aria-label="Hint" style="width:18rem"><button class="ghost">This is wrong, read again</button></form>{% endif %}
+{% if not let_go %}<form method="post" action="/posts/{{ post.id }}/let-go"><button class="ghost">Let go</button></form>{% endif %}
+<form method="post" action="/posts/{{ post.id }}/understand"><button class="ghost">{% if analysis and analysis.status == "done" %}Read it again{% else %}Understand this post{% endif %}</button>
+<span class="muted">Downloads it on this computer, listens, reads the screen and comments, then asks Claude. Takes about a minute.</span></form></div>
+{% if events %}<div class="box"><h2>Dates</h2>{% for e in events %}<div>{{ e.start_date }}{% if e.end_date %} to {{ e.end_date }}{% endif %}: <strong>{{ e.title }}</strong> {% if e.place or e.city %}<span class="muted">{{ e.place }}{% if e.place and e.city %}, {% endif %}{{ e.city }}</span>{% endif %} <span class="chip">{{ e.kind.replace("_", " ") }}</span></div>{% endfor %}</div>{% endif %}
+<form class="box" method="post" action="/posts/{{ post.id }}/card">
+<h2>Catalogue card</h2>
+<label for="summary">Summary</label><input type="text" id="summary" name="summary" value="{{ card.summary }}">
+{% if post_statuses %}<div class="row" style="margin:.5rem 0" role="group" aria-label="Status"><span>Status:</span>{% for w in post_statuses %}<button form="status-form" name="status" value="{{ w }}" class="{% if card.fields.get('status') != w %}ghost{% endif %}"{% if card.fields.get('status') == w %} aria-pressed="true"{% endif %}>{{ w }}</button>{% endfor %}</div>{% endif %}
+{% for label, fields in sections %}<h3>{{ label }}</h3><div class="two">{% for f in fields %}
+<div><label for="f_{{ f.key }}">{{ f.label }}{% set src = card.sources.get(f.key) if card.fields.get(f.key) else none %}{% if src == "confirmed" %}<span class="mark confirmed" title="Confirmed against the map or a catalogue">✓ confirmed</span>{% elif src in ("ai", "comments", "lookup") %}<span class="mark guessed" title="{{ {'ai': 'Guessed by the AI', 'comments': 'Taken from the comments', 'lookup': 'Filled from a map or catalogue lookup'}[src] }}">guessed</span>{% endif %}</label>{% if f.kind == "longtext" %}<textarea id="f_{{ f.key }}" name="f_{{ f.key }}" rows="6">{{ card.fields.get(f.key, '') }}</textarea>{% else %}<input type="text" id="f_{{ f.key }}" name="f_{{ f.key }}" value="{{ card.fields.get(f.key, '') }}">{% endif %}</div>
+{% endfor %}</div>{% endfor %}{% if not sections %}<p class="muted">Put this post in a box with a type to get fields for it.</p>{% endif %}
+{% if card.fields.get("colors")|swatches %}<div class="row">{% for c in card.fields.get("colors")|swatches %}<span title="{{ c }}" style="display:inline-block;width:2.2rem;height:2.2rem;border-radius:6px;border:1px solid #0002;background:{{ c }}"></span>{% endfor %}</div>{% endif %}
+<label for="tags">Tags, comma separated</label><input type="text" id="tags" name="tags" value="{{ card.tags }}">
+<label for="notes">Notes</label><textarea id="notes" name="notes" rows="4">{{ card.notes }}</textarea>
+<p><button>Save card</button></p></form>
+{% if products %}<div class="box" id="products"><h2>Products ({{ products|length }})</h2>
+<p class="muted">Each one is its own entry in the box. Pictures are cut from the slide or frame on this PC. Changing one keeps this list when the post is read again.</p>
+<div class="grid">{% for pr in products %}<div class="card">
+{% if pr.image and thumb(pr.image[:-5]) %}<img src="{{ thumb(pr.image[:-5]) }}" alt="{{ pr.name }}" loading="lazy" style="width:100%;border-radius:6px">{% if pr.found_by == "slide" %}<div class="muted">Whole slide: the product was not found in it.</div>{% endif %}{% else %}<div class="muted">No picture yet.</div>{% endif %}
+<form method="post" action="/posts/{{ post.id }}/products/{{ pr.idx }}/status" class="chips" style="margin:.4rem 0" aria-label="Status of {{ pr.name }}">{% for w in buy_statuses %}<button name="status" value="{{ w }}" class="chip{% if pr.status == w %} on{% endif %}">{{ w }}</button>{% endfor %}</form>
+<form method="post" action="/posts/{{ post.id }}/products/{{ pr.idx }}">
+<label>Name <input type="text" name="name" value="{{ pr.name }}"></label>
+<label>Brand <input type="text" name="brand" value="{{ pr.brand }}"></label>
+<label>Price <input type="text" name="price" value="{{ pr.price }}"></label>
+<label>Shop <input type="text" name="shop" value="{{ pr.shop }}"></label>
+<div class="row"><button class="ghost" name="action" value="save">Save</button><button class="ghost" name="action" value="remove">Remove</button></div></form>
+</div>{% endfor %}</div></div>{% endif %}
+{% if "films_tv" in kinds or "books" in kinds %}<form method="post" action="/posts/{{ post.id }}/look-up"><button class="ghost">Look it up in {% if "books" in kinds and "films_tv" not in kinds %}Open Library{% else %}Wikidata{% endif %}</button></form>{% endif %}
+{% if "resources" in kinds %}<form method="post" action="/posts/{{ post.id }}/fetch-link"><button class="ghost">Fill in the title and description from the link</button></form>{% endif %}
+{% if "places" in kinds %}<div class="box"><h2>Address check</h2>
+{% if check %}<p><strong>{{ check_label }}</strong>{% if check.found_address and (check.status != "confirmed" or not card.fields.get("address")) %}: {{ check.found_address }}{% endif %}
+<span class="muted">({{ "OpenStreetMap" if check.source == "openstreetmap" else "web search" if check.source == "web" else "not checked" }}{% if check.url and (check.url.startswith("https://") or check.url.startswith("http://")) %}, <a href="{{ check.url }}" target="_blank" rel="noopener noreferrer">source</a>{% endif %})</span></p>
+{% if check.note %}<p class="muted">{{ check.note }}</p>{% endif %}
+{% else %}<p class="muted">Not checked yet. Places are checked automatically after they are read.</p>{% endif %}
+<div class="row">{% if gmaps %}<a href="{{ gmaps }}" target="_blank" rel="noopener">Open in Google Maps</a>{% endif %}
+<form method="post" action="/posts/{{ post.id }}/check-place" style="display:inline"><button class="ghost">Check the address now</button></form>
+<form method="post" action="/posts/{{ post.id }}/geocode" style="display:inline"><button class="ghost">Find it on the map from name and city</button></form></div></div>{% endif %}
+<div class="box"><h2>Boxes</h2>
+<div class="chips">{% for b in boxes %}<span class="chip">{{ b.name }}
+{% if b.source == "user" %}<form method="post" action="/posts/{{ post.id }}/boxes" style="display:inline"><input type="hidden" name="collection_id" value="{{ b.id }}"><input type="hidden" name="action" value="remove"><button class="ghost" style="padding:0 .4rem" title="Take out of this box">×</button></form>{% endif %}</span>
+{% else %}<span class="muted">In no box yet.</span>{% endfor %}</div>
+<form class="row" method="post" action="/posts/{{ post.id }}/boxes" style="max-width:520px">
+<input type="hidden" name="action" value="add">{% if all_boxes %}<select name="collection_id">{% for b in all_boxes %}<option value="{{ b.id }}">{{ b.path }}</option>{% endfor %}</select>
+<button class="ghost">Add to box</button>{% else %}<span class="muted">Make a sub-box inside a collection to file posts by hand.</span>{% endif %}</form></div>
+{% if card.transcript %}<div class="box"><h2>What is said</h2><p>{{ card.transcript }}</p></div>{% endif %}
+{% if card.screen_text %}<div class="box"><h2>On-screen text</h2><p>{{ card.screen_text }}</p></div>{% endif %}
+{% if in_inbox %}<p class="muted" id="keys">Keys: <kbd>1</kbd>–<kbd>9</kbd> put it in a suggested box and open the next post to sort, <kbd>S</kbd> skips to the next, <kbd>Z</kbd> undoes your last filing.
+{% if following %}<a href="/posts/{{ following }}" id="skip">Skip</a>{% endif %}</p>
+<form method="post" action="/changes/undo-last" id="undo-last"></form>
+<script>document.addEventListener("keydown",(e)=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const t=e.target.tagName;if(t==="INPUT"||t==="TEXTAREA"||t==="SELECT")return;
+if(/^[1-9]$/.test(e.key)){const f=document.querySelector(`form[data-key="${e.key}"]`);if(f){e.preventDefault();f.submit()}}
+else if(e.key==="s"||e.key==="S"){const a=document.getElementById("skip");if(a){e.preventDefault();location.href=a.href}}
+else if(e.key==="z"||e.key==="Z"){e.preventDefault();document.getElementById("undo-last").submit()}});</script>{% endif %}
+<form id="status-form" method="post" action="/posts/{{ post.id }}/status"></form>
+{% endblock %}

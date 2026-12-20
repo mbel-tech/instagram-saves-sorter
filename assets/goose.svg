@@ -16,7 +16,7 @@
   <!-- eye -->
   <circle cx="118" cy="56" r="4" fill="#1D2B28"/>
   <!-- bookmark held in the beak -->
-  <path d="M58 64h22v34l-11-8-11 8z" fill="#F2C94C" stroke="#1D2B28" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M58 64h22v34l-11-8-11 8z" fill="#F2C94C"/>
   <!-- feet -->
   <path d="M110 182v16m-8 0h16M146 182v16m-8 0h16" stroke="#F29A2E" stroke-width="6" stroke-linecap="round"/>
 </svg>

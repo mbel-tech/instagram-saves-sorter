@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/goose.svg" width="120" alt="A goose holding a bookmark"></p>
+
 # instagram-saves-sorter
 
 A private sorter for your Instagram saved posts. It runs only on your own computer, and your library never leaves it.

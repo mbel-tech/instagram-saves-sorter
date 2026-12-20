@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="A goose holding a bookmark">
+  <title>Instagram saves sorter</title>
+  <rect width="256" height="256" rx="56" fill="#2F6B5F"/>
+  <!-- body -->
+  <path d="M60 176c0-30 26-50 62-50h28c24 0 44 14 50 34 4 12-4 22-18 22H82c-12 0-22-2-22-6z" fill="#FFFFFF"/>
+  <!-- wing -->
+  <path d="M96 150c18-12 48-12 70 4-14 12-46 16-70-4z" fill="#D9E2DF"/>
+  <!-- tail -->
+  <path d="M188 150l22-14-6 26z" fill="#FFFFFF"/>
+  <!-- neck -->
+  <path d="M104 132c-4-30-6-52 2-70 6-14 26-16 32-2 4 10-2 18-6 30-4 14-2 28 2 42z" fill="#FFFFFF"/>
+  <!-- head -->
+  <circle cx="122" cy="62" r="20" fill="#FFFFFF"/>
+  <!-- beak -->
+  <path d="M100 58l-30 8 30 8z" fill="#F29A2E"/>
+  <!-- eye -->
+  <circle cx="118" cy="56" r="4" fill="#1D2B28"/>
+  <!-- bookmark held in the beak -->
+  <path d="M58 64h22v34l-11-8-11 8z" fill="#F2C94C" stroke="#1D2B28" stroke-width="3" stroke-linejoin="round"/>
+  <!-- feet -->
+  <path d="M110 182v16m-8 0h16M146 182v16m-8 0h16" stroke="#F29A2E" stroke-width="6" stroke-linecap="round"/>
+</svg>

@@ -1,37 +1,58 @@
 {% extends "base.html" %}
+{% block head %}<style>
+.partly{color:#14602a;font-weight:600}
+.box:has(>.row>[data-item]>.waiting),.box:has(>[data-item]>.waiting){border-color:#1a7f37;box-shadow:inset 5px 0 0 #1a7f37}
+</style>{% endblock %}
 {% block body %}
 <h1>To sort <span class="muted">({{ "{:,}".format(total) }})</span></h1>
+{% set hint = "Press File or Ignore on as many groups as you like. Nothing changes until you press Apply." %}{% include "_queue.html" %}
 {% if wins or hard_total %}<div class="box" style="display:flex;align-items:center;gap:1.2rem;flex-wrap:wrap">
-{% if wins %}<form method="get" action="/sort" id="sort12" class="row" style="margin:0;gap:.4rem"><input type="number" name="size" value="{{ sort_size }}" min="1" max="100" style="width:4.5rem;padding:.4rem" aria-label="Posts at a time"><button style="font-size:1.1rem;padding:.7rem 1.4rem;border-radius:10px">Sort {{ sort_size }} <kbd style="font:600 .75em ui-monospace,monospace;background:rgba(255,255,255,.25);border-radius:4px;padding:.05rem .35rem">Enter</kbd></button><button class="ghost" formaction="/sort/hard" name="all" value="1" style="font-size:1.1rem;padding:.7rem 1.1rem;border-radius:10px">One at a time</button></form>{% endif %}
-<div>{% if wins %}<div style="font-weight:600">{{ sort_size }} posts at a time, all for one box. Click out the wrong ones, then file. Change the number in the box.</div>
-<div class="muted"><a href="/sort/hard?all=1">One at a time</a>: every post as a big card, {{ sort_size }} per round · Next up: {{ wins[0].title[7:] }}{% if hard_total %} · <a href="/sort/hard">Hard ones</a> ({{ "{:,}".format(hard_total) }} posts with no box yet, one at a time, {{ sort_size }} per round){% endif %}</div>
-{% else %}<div style="font-weight:600"><a href="/sort/hard?all=1">One at a time</a> ({{ sort_size }} per round) · <a href="/sort/hard">Hard ones</a>: {{ "{:,}".format(hard_total) }} posts with no box yet, one at a time.</div>{% endif %}</div></div>
+{% if wins %}<form method="get" action="/sort" id="sort12" class="row" style="margin:0;gap:.4rem"><input type="number" name="size" value="{{ sort_size }}" min="1" max="100" style="width:4.5rem;padding:.4rem" aria-label="Posts at a time" title="Posts at a time"><button style="font-size:1.1rem;padding:.7rem 1.4rem;border-radius:10px">Sort {{ sort_size }} <kbd style="font:600 .75em ui-monospace,monospace;background:rgba(255,255,255,.25);border-radius:4px;padding:.05rem .35rem">Enter</kbd></button><button class="ghost" formaction="/sort/hard" name="all" value="1" style="font-size:1.1rem;padding:.7rem 1.1rem;border-radius:10px">One at a time</button></form>{% endif %}
+<div class="muted">{% if wins %}Next up: {{ wins[0].title[7:] }}{% else %}<a href="/sort/hard?all=1">One at a time</a>{% endif %}{% if hard_total %} · <a href="/sort/hard">Hard ones</a> ({{ "{:,}".format(hard_total) }} with no box yet){% endif %}</div></div>
 <script>document.addEventListener("keydown",e=>{const a=document.getElementById("sort12");const t=e.target.tagName;if(e.key==="Enter"&&!e.repeat&&a&&!["INPUT","TEXTAREA","SELECT","BUTTON","A","SUMMARY"].includes(t)){e.preventDefault();a.submit()}});</script>{% endif %}
-{% if wins %}<h2 style="margin:1.2rem 0 .3rem">Big wins <span class="muted" style="font-weight:400;font-size:.8em">whole groups in one click</span></h2>
-<div class="row" style="align-items:stretch">{% for w in wins %}<div class="box" style="flex:1;min-width:260px;margin:.4rem 0">
-<div style="font-weight:600">{{ w.title[7:] }}</div><div class="muted">{{ "{:,}".format(w.count) }} posts the AI put here</div>
-<div class="row" style="margin:.5rem 0">{% for x in w.preview[:5] %}{% if thumb(x.shortcode) %}<img src="{{ thumb(x.shortcode) }}" alt="" loading="lazy" width="56" height="56" style="object-fit:cover;border-radius:6px">{% else %}<span style="display:inline-block;width:56px;height:56px;border-radius:6px;background:#e8eaee"></span>{% endif %}{% endfor %}</div>
-<div class="row"><form method="post" action="/bulk/file"><input type="hidden" name="key" value="{{ w.key }}"><input type="hidden" name="box_id" value="{{ w.box_id }}"><button>File {{ "{:,}".format(w.count) }}</button></form>
-<form method="post" action="/bulk/ignore" onsubmit="return confirm('Ignore all {{ w.count }}? They leave To sort. Undo is on Recent changes.')"><input type="hidden" name="key" value="{{ w.key }}"><button class="ghost">Ignore {{ "{:,}".format(w.count) }}</button></form>
-<a class="chip" href="/sort?key={{ w.key|urlencode }}">Check them first</a></div></div>{% endfor %}</div>
-<h2 style="margin:1.2rem 0 .3rem">All groups</h2>{% endif %}
-<p class="muted">Grouped by what the AI suggested. File a whole group at once, or open it to untick the wrong ones. Filing into an Instagram collection changes the sorter only, never Instagram. Every filing can be undone on <a href="/changes">Recent changes</a>.</p>
-<form method="post" action="/bulk/auto" class="row"><label><input type="checkbox" name="on" value="on" {% if auto_on %}checked{% endif %} onchange="this.form.submit()"> File by itself</label>
-<span class="muted">A post the AI has just read goes straight into the box it named when that box is for what it read (a place into a places box, say) and nothing about it needs a look.</span><noscript><button class="ghost">Save</button></noscript></form>
-{% if auto_total %}<details class="box"><summary><strong>Auto-filed ({{ "{:,}".format(auto_total) }})</strong>
-{% if auto_last %}<form method="post" action="/changes/{{ auto_last.id }}/undo" style="display:inline;margin-left:1rem" onsubmit="return confirm('Put everything from {{ auto_last.label }} back in To sort?')"><button class="ghost">Undo all from the last run</button></form>{% endif %}</summary>
-{% for r in auto_rows %}<div class="row" style="border-top:1px solid var(--line);padding:.3rem 0">{% if thumb(r.shortcode) %}<img src="{{ thumb(r.shortcode) }}" alt="" width="40" height="40" style="object-fit:cover;border-radius:4px">{% endif %}
-<a href="/posts/{{ r.id }}">{{ r.author or "post" }}</a> <span class="muted">into {{ r.box }}</span>
-<form method="post" action="/bulk/undo-auto"><input type="hidden" name="post_id" value="{{ r.id }}"><input type="hidden" name="box_id" value="{{ r.box_id }}"><button class="ghost">Undo</button></form></div>{% endfor %}
-</details>{% endif %}
+{% if groups %}<h2 style="margin:1.4rem 0 .2rem">Groups <span class="muted" style="font-weight:400;font-size:.7em">biggest first, by what the AI suggested</span></h2>{% endif %}
 {% for g in groups %}
 <div class="box"><div class="row" style="justify-content:space-between"><h2 style="margin:0">{{ g.title }} ({{ "{:,}".format(g.count) }})</h2>
-<div class="row"><form method="post" action="/bulk/ignore" onsubmit="return confirm('Ignore all {{ g.count }}? They leave To sort. Undo is on Recent changes.')"><input type="hidden" name="key" value="{{ g.key }}"><button class="ghost">Ignore {{ "{:,}".format(g.count) }}</button></form>{% if g.count > g.preview|length %}<a class="chip" href="/inbox/group?key={{ g.key|urlencode }}">Show all</a>{% else %}<a class="chip" href="/inbox/group?key={{ g.key|urlencode }}">Choose</a>{% endif %}
-{% if g.kind == "box" %}<form method="post" action="/bulk/file"><input type="hidden" name="key" value="{{ g.key }}"><input type="hidden" name="box_id" value="{{ g.box_id }}"><button>File {{ "{:,}".format(g.count) }}</button></form>
-{% elif g.kind in ("new", "type") %}<form method="post" action="/bulk/new" class="row"><input type="hidden" name="key" value="{{ g.key }}"><input type="hidden" name="type" value="{{ g.type }}"><input type="text" name="name" value="{{ g.new_name }}" style="width:12rem" aria-label="Name of the new box"><button>Make the box and file {{ "{:,}".format(g.count) }}</button></form>
-<form method="post" action="/bulk/same" class="row"><input type="hidden" name="key" value="{{ g.key }}"><input type="hidden" name="name" value="{{ g.new_name }}"><select name="box_id" aria-label="Box it is the same as"><option value="0">(same as which box?)</option>{% for b in boxes %}<option value="{{ b.id }}">{{ b.path }}</option>{% endfor %}</select><button class="ghost">Same as this box</button></form>{% endif %}</div></div>
-<div class="row" style="margin-top:.6rem">{% for p in g.preview %}<a href="/posts/{{ p.id }}" title="{{ p.summary }}" style="display:block;width:88px">{% if thumb(p.shortcode) %}<img src="{{ thumb(p.shortcode) }}" alt="" loading="lazy" width="88" height="88" style="object-fit:cover;border-radius:6px">{% else %}<span class="card" style="display:block;height:88px;overflow:hidden;font-size:.8em;padding:.3rem">{{ p.author or "post" }}<br><span class="muted">{{ p.saved_at|date }}</span></span>{% endif %}</a>{% endfor %}</div>
+<div class="row" data-item="g:{{ g.key }}" data-title="{{ g.title }}"><form method="post" action="/bulk/ignore" data-do="ignore" onsubmit="return confirm('Ignore all {{ g.count }}? They leave To sort. Undo is on Recent changes.')"><input type="hidden" name="key" value="{{ g.key }}"><button class="ghost">Ignore {{ "{:,}".format(g.count) }}</button></form>{% if g.kind == "box" %}<a class="chip" href="/sort?key={{ g.key|urlencode }}">Check {{ sort_size }} at a time</a>{% endif %}{% if g.count > g.preview|length %}<a class="chip" href="/inbox/group?key={{ g.key|urlencode }}">Show all</a>{% else %}<a class="chip" href="/inbox/group?key={{ g.key|urlencode }}">Choose</a>{% endif %}
+{% if g.kind == "box" %}<form method="post" action="/bulk/file" data-do="file" data-to="{{ g.title[7:] }}"><input type="hidden" name="key" value="{{ g.key }}"><input type="hidden" name="box_id" value="{{ g.box_id }}"><button>File {{ "{:,}".format(g.count) }}</button></form>
+{% elif g.kind in ("new", "type") %}<form method="post" action="/bulk/new" class="row" data-do="new"><input type="hidden" name="key" value="{{ g.key }}"><input type="hidden" name="type" value="{{ g.type }}"><input type="text" name="name" value="{{ g.new_name }}" style="width:12rem" aria-label="Name of the new box"><button>Make the box and file {{ "{:,}".format(g.count) }}</button></form>
+<form method="post" action="/bulk/same" class="row" data-do="same"><input type="hidden" name="key" value="{{ g.key }}"><input type="hidden" name="name" value="{{ g.new_name }}"><select name="box_id" aria-label="Box it is the same as"><option value="0">(same as which box?)</option>{% for b in boxes %}<option value="{{ b.id }}">{{ b.path }}</option>{% endfor %}</select><button class="ghost">Same as this box</button></form>{% endif %}</div></div>
+<div class="row" style="margin-top:.6rem;flex-wrap:nowrap;overflow:hidden">{% for p in g.preview %}<a href="/posts/{{ p.id }}" title="{{ p.summary }}" style="display:block;flex:none;width:88px">{% if thumb(p.shortcode) %}<img src="{{ thumb(p.shortcode) }}" alt="" loading="lazy" width="88" height="88" style="object-fit:cover;border-radius:6px">{% else %}<span class="card" style="display:block;height:88px;overflow:hidden;font-size:.8em;padding:.3rem">{{ p.author or "post" }}<br><span class="muted">{{ p.saved_at|date }}</span></span>{% endif %}</a>{% endfor %}</div>
 {% if g.count <= 3 %}{% for p in g.preview %}<div class="muted" style="font-size:.85em"><a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.author }} on Instagram</a></div>{% endfor %}{% endif %}
 </div>
 {% else %}<p>Nothing to sort.</p>{% endfor %}
+<details class="box" id="auto" data-keep style="margin-top:1.6rem"><summary><strong>Automatic filing</strong> <span class="muted">{{ "on" if auto_on else "off" }}{% if auto_total %}, {{ "{:,}".format(auto_total) }} filed by itself{% endif %}</span></summary>
+<form method="post" action="/bulk/auto" class="row"><label><input type="checkbox" name="on" value="on" {% if auto_on %}checked{% endif %} onchange="saveAuto(this)"> File by itself</label> <span id="autosaved" class="muted" role="status"></span>
+<span class="muted">New posts go straight into the box the AI is sure about.</span><noscript><button class="ghost">Save</button></noscript></form>
+{% if auto_total %}<details class="quiet"><summary><strong>Auto-filed ({{ "{:,}".format(auto_total) }})</strong>
+{% if auto_last %}<span data-item="run:{{ auto_last.id }}" style="display:inline-block;margin-left:1rem"><form method="post" action="/changes/{{ auto_last.id }}/undo" data-do="undo_run" data-label="Undo {{ auto_last.label }}" style="display:inline" onsubmit="return confirm('Put everything from {{ auto_last.label }} back in To sort?')"><input type="hidden" name="batch_id" value="{{ auto_last.id }}"><button class="ghost">Undo all from the last run</button></form></span>{% endif %}</summary>
+{% for r in auto_rows %}<div class="row" style="border-top:1px solid var(--line);padding:.3rem 0">{% if thumb(r.shortcode) %}<img src="{{ thumb(r.shortcode) }}" alt="" width="40" height="40" style="object-fit:cover;border-radius:4px">{% endif %}
+<a href="/posts/{{ r.id }}">{{ r.author or "post" }}</a> <span class="muted">into {{ r.box }}</span>
+<span data-item="auto:{{ r.id }}:{{ r.box_id }}"><form method="post" action="/bulk/undo-auto" data-do="undo_one" data-label="Take {{ r.author or "post" }} out of {{ r.box }}"><input type="hidden" name="post_id" value="{{ r.id }}"><input type="hidden" name="box_id" value="{{ r.box_id }}"><button class="ghost">Undo</button></form></span></div>{% endfor %}
+</details>{% endif %}</details>
+<p class="muted">Filing changes the sorter only, never Instagram. Every change can be undone on <a href="/changes">Recent changes</a>.</p>
+<script>
+const GROUPS={{ group_ids|tojson }};
+onQueue=q=>{const by=new Map(q.map(x=>[x.id,x])),all=taken();
+document.querySelectorAll("[data-item]").forEach(el=>{const x=by.get(el.dataset.item),old=el.querySelector(":scope > .waiting"),calm=old&&x&&old.dataset.label===x.label;
+old?.remove();el.querySelector(":scope > .partly")?.remove();
+const ids=GROUPS[el.dataset.item.slice(2)]||[],some=x||!el.dataset.item.startsWith("g:")?0:ids.filter(i=>all.has(i)).length;
+for(const c of el.children)c.hidden=!!x||some>0&&some===ids.length;
+if(x)el.append(mark(x,calm));
+else if(some){const t=document.createElement("span");t.className="partly";t.textContent=some===ids.length?"✓ All queued":`✓ ${some.toLocaleString("en")} already queued`;el.append(t)}})};
+document.querySelectorAll("form[data-do]").forEach(f=>{f.onsubmit=null;f.addEventListener("submit",e=>{e.preventDefault();if(applying)return;
+const holder=f.closest("[data-item]"),d=Object.fromEntries(new FormData(f)),what=f.dataset.do,x={id:holder.dataset.item,do:what,...d};
+if(d.key!==undefined){const all=taken();x.ids=GROUPS[d.key].filter(i=>!all.has(i));delete x.key}
+const name=(d.name||"").trim();
+if(what==="new"&&!name){f.elements.name.focus();return}
+if(what==="same"&&!Number(d.box_id)){f.elements.box_id.focus();return}
+x.label=what==="file"?`File ${posts(x.ids.length)} in ${f.dataset.to}`:what==="ignore"?`Ignore ${posts(x.ids.length)} from "${holder.dataset.title}"`:
+what==="new"?`Make the box "${name}" and file ${posts(x.ids.length)}`:
+what==="same"?`File ${posts(x.ids.length)} in ${f.elements.box_id.selectedOptions[0].text} (same as "${name}")`:f.dataset.label;
+enqueue(x);holder.querySelector(".waiting button").focus({preventScroll:true})})});
+async function saveAuto(box){const s=$("autosaved");s.textContent="Saving…";
+try{const r=await fetch("/bulk/auto",{method:"POST",body:new URLSearchParams(box.checked?{on:"on"}:{}),redirect:"manual"});
+if(!r.ok&&r.type!=="opaqueredirect")throw 0;s.textContent="Saved"}catch(e){box.checked=!box.checked;s.textContent="Not saved. Is the sorter running?"}}
+draw();
+</script>
 {% endblock %}

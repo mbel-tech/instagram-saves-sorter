@@ -29,6 +29,9 @@ You don't need any collections. Your saves all come in to **To sort**, and the A
 
 ## 2. Log in to Instagram in Firefox
 
+The sorter uses this login only after you turn it on: Settings, **Instagram login**. Until then it reads only the
+captions in your export, and the weekly check does nothing.
+
 Open Firefox on the Mac, go to instagram.com and log in. Stay logged in. The sorter reads that login to look at
 one post at a time, slowly (one every 12 to 15 seconds). It never stores your password.
 
@@ -85,7 +88,7 @@ Displays → Advanced → Prevent automatic sleeping when the display is off**, 
   Firefox, clear any check, wait a day, then press **Resume**.
 - You can rename, move, merge or delete boxes at any time, and make your own.
 
-**Leave alone** (on a box's page): the AI never reads, tags or checks the posts in that box. Use it for
+**Leave alone** (on a box's page, under **Box settings and export**): the AI never reads, tags or checks the posts in that box. Use it for
 inspiration boards you want kept as they are.
 
 ---

@@ -26,6 +26,9 @@ def main(argv=None) -> None:
     co.add_argument("urls", nargs="+")
     sc = sub.add_parser("schedule", help="Turn the weekly check (Sundays) on or off (Windows Task Scheduler or macOS launchd).")
     sc.add_argument("state", choices=["on", "off"])
+    tp = sub.add_parser("try-public", help="Test: open up to 20 random saves with no Instagram login and count what "
+                                           "they give. Changes nothing in your library.")
+    tp.add_argument("--posts", type=int, default=20, help="How many posts to try (20 at most).")
     sub.add_parser("backup", help="Make a copy of your library now (kept in the backups folder).")
     rs = sub.add_parser("restore", help="Put a backup back in place of your library (close the sorter first).")
     rs.add_argument("file", nargs="?", help="The backup file (see --list).")
@@ -144,6 +147,10 @@ def main(argv=None) -> None:
             print(_sync.teach(conn, _cfg.data_dir(), u))
         return
 
+    if args.cmd == "try-public":
+        from .public_test import main as try_public
+        raise SystemExit(try_public(args.posts))
+
     if args.cmd == "sync":
         from .sync_cli import run
         raise SystemExit(run(resume=args.resume, scheduled=args.scheduled))
@@ -151,6 +158,8 @@ def main(argv=None) -> None:
     if args.cmd == "publish":
         from . import db as D
         from .publish import deploy as DP
+        from . import instances as INST
+        older = INST.check(config.port()).is_older_sorter
         conn = D.connect(config.db_path())
         try:
             res = DP.publish(conn, config.data_dir(), config.site_dir(), build_only=args.build_only)
@@ -159,6 +168,9 @@ def main(argv=None) -> None:
         s = res.summary
         print(f"Dashboard: {s.posts} posts, {s.thumbs} thumbnails, {s.files} files.")
         print(res.url or res.note)
+        if older:
+            print(f"Warning: an older sorter is still open at http://127.0.0.1:{config.port()}. It can publish its "
+                  "old phone files again by itself. Run `py -m sorter` to replace it with this version.")
         return
 
     if args.cmd == "understand":
@@ -178,29 +190,32 @@ def main(argv=None) -> None:
     import uvicorn
     from .web import create_app
     url = f"http://127.0.0.1:{config.port()}"
+    from . import instances as INST
     if args.wait_for_port:
         from .updater import wait_for_port
         print("Waiting for the old sorter to close ...")
         wait_for_port(config.port())
-    elif _port_in_use(config.port()):
-        if args.open:  # the desktop icon while the sorter is already running: just show it
+    found = INST.check(config.port())
+    if found.kind == "same":
+        if args.open or args.wait_for_port:  # the desktop icon while the sorter is already running: just show it
             import webbrowser
             webbrowser.open(url)
-            return
-        raise SystemExit(f"Something is already running at {url}. Is the sorter open in another window?")
+        print(f"The sorter is already running at {url}, with this same version. Nothing to restart.")
+        return
+    if found.is_older_sorter:
+        if not INST.replace(config.port(), found):
+            raise SystemExit(f"The older sorter at {url} is still running. Close its window (or restart the "
+                             "computer), then run: py -m sorter")
+        print("The older sorter closed. Starting the new one ...")
+    elif found.kind == "other":
+        raise SystemExit(f"Another program (not the sorter) is using {url}, so the sorter can't start. "
+                         "Close that program, or set SORTER_PORT to another number.")
     if args.open or args.wait_for_port:
         import threading
         import webbrowser
         threading.Timer(2.0, lambda: webbrowser.open(url)).start()
     print(f"Instagram sorter is running at {url}  (library: {config.db_path()})")
     uvicorn.run(create_app(config.db_path()), host="127.0.0.1", port=config.port(), log_level="warning")
-
-
-def _port_in_use(port: int) -> bool:
-    import socket
-    with socket.socket() as s:
-        s.settimeout(0.5)
-        return s.connect_ex(("127.0.0.1", port)) == 0
 
 
 if __name__ == "__main__":

@@ -67,7 +67,7 @@
         "lon": 13.405
       }
     },
-    "Giapponesaziooone": {
+    "Giapponesazioooone": {
       "inside": "Altri posti",
       "about": {
         "country": "Japan"
@@ -130,6 +130,11 @@
       "inside": "Altri posti",
       "auto_file": true
     },
+    "Other food places": {
+      "create": true,
+      "inside": "Altri posti",
+      "auto_file": true
+    },
     "DIY ideas and tutorials": {
       "create": true,
       "type": "diy",
@@ -185,6 +190,11 @@
       "auto_file": true
     },
     "Profumi": {
+      "auto_file": true
+    },
+    "Tattoos": {
+      "create": true,
+      "inside": "Art inspiration",
       "auto_file": true
     }
   }

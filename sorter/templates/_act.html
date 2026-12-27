@@ -1,0 +1,131 @@
+{# Presses that change the page in place, for every page: the bar at the bottom (what happened, Undo), the "Move to…"
+   picker, and previous / next on a post. Without this script the same forms work with a page reload.
+
+   <form data-inplace="chips">  a status: the pressed word lights up, pressing it again clears it
+   <form data-inplace="row">    an answer: the closest [data-row] goes away, Undo brings it back
+   <form data-inplace="page">   the [data-part] pieces of the page are fetched again
+   <button data-move="12" data-from="3" data-name="Shops">  opens the picker for post 12, moved out of box 3
+                                                            (data-from="0": added, still in its other boxes) #}
+<div id="bar" role="status" hidden><span id="bar-text"></span><button type="button" id="bar-undo" title="Ctrl+Z">Undo</button><button type="button" id="bar-x" aria-label="Close">×</button></div>
+<dialog id="picker" aria-labelledby="picker-title"><h2 id="picker-title"></h2>
+<input type="text" id="picker-in" placeholder="Type a few letters of the box" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="picker-list" aria-label="Box">
+<ul id="picker-list" role="listbox" aria-label="Boxes"></ul>
+<p class="muted"><kbd>↑</kbd> <kbd>↓</kbd> choose, <kbd>Enter</kbd> moves, <kbd>Esc</kbd> closes.</p></dialog>
+<script>(()=>{
+const el=id=>document.getElementById(id),store={get(k,d){try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const typing=t=>t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)&&!/^(checkbox|radio)$/.test(t.type));
+const plain=t=>t.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+const show=(e,on)=>{e.hidden=!on};
+
+// --- sending a press, and the bar ---
+async function send(url,data){let r;
+try{r=await fetch(url,{method:"POST",headers:{Accept:"application/json"},body:new URLSearchParams(data)})}catch(e){throw new Error("Not saved: the sorter doesn't answer. Is it running?")}
+let d={};try{d=await r.json()}catch(e){}
+if(!r.ok)throw new Error(typeof d.detail==="string"?d.detail:`Not saved (answer ${r.status}).`);
+if(d.counts)recount(d.counts);return d}
+function recount(c){const set=(a,n)=>{if(a)a.textContent=a.textContent.replace(/\([\d,]+\)/,`(${n})`)};
+set(document.querySelector('header a[href="/inbox"]'),c.inbox);set(document.querySelector('header a[href="/needs-a-look"]'),c.look);
+document.querySelectorAll("aside a[data-box] .n").forEach(n=>{const v=c.boxes[n.parentNode.dataset.box];if(v!==undefined)n.textContent=v})}
+let last=null,fade=0;
+function bar(text,undo,after,bad){last=undo&&undo.length?{undo,after}:null;el("bar-text").textContent=text;show(el("bar-undo"),!!last);el("bar").classList.toggle("bad",!!bad);show(el("bar"),!!text);
+clearTimeout(fade);if(!last&&!bad)fade=setTimeout(()=>show(el("bar"),false),4000)}  // with Undo or a problem it stays
+async function undoLast(){if(!last)return;const {undo,after}=last;last=null;show(el("bar-undo"),false);
+try{for(const [url,data] of undo)await send(url,data);bar("Undone.");await after?.()}catch(e){bar(e.message,null,null,true)}}
+el("bar-undo").addEventListener("click",undoLast);el("bar-x").addEventListener("click",()=>bar(""));
+
+// --- parts of the page, fetched again ---
+async function refresh(){const r=await fetch(location.href);if(!r.ok)return;
+const fresh=new DOMParser().parseFromString(await r.text(),"text/html");
+document.querySelectorAll("[data-part]").forEach(old=>{const now=fresh.getElementById(old.id);if(!now)return;
+old.querySelectorAll("details[id][open]").forEach(d=>{const n=now.querySelector("#"+CSS.escape(d.id));if(n)n.open=true});
+old.querySelectorAll("form[data-dirty]").forEach(f=>{const n=now.querySelector("#"+CSS.escape(f.id));if(n)n.replaceWith(f)});  // typed and not saved yet: kept
+old.replaceWith(document.importNode(now,true))});walk()}
+document.addEventListener("input",e=>{const f=e.target.form;if(f&&f.dataset.inplace==="page"&&f.id)f.dataset.dirty="1"});
+addEventListener("beforeunload",e=>{if(document.querySelector("form[data-dirty]"))e.preventDefault()});
+
+// --- forms that stay on the page ---
+document.addEventListener("submit",async e=>{const f=e.target,how=f.dataset?.inplace||f.closest?.("[data-inplace-all]")?.dataset.inplaceAll;  // every form in a [data-inplace-all] box, too
+if(!how||e.defaultPrevented)return;
+e.preventDefault();if(f.dataset.busy)return;f.dataset.busy="1";
+const b=e.submitter,data=new FormData(f);if(b?.name)data.set(b.name,b.value);
+try{const d=await send(b?.getAttribute("formaction")||f.getAttribute("action"),data);
+if(how==="chips"){const box=b.closest(".chips");box.querySelectorAll("button[data-word]").forEach(x=>{const on=x.dataset.word===d.status;x.classList.toggle("on",on);x.setAttribute("aria-pressed",on);x.value=on?"":x.dataset.word});bar(d.text)}
+else if(how==="row"){const row=f.closest("[data-row]");show(row,false);left(-1);bar(d.text,d.undo,()=>{show(row,true);left(1);row.scrollIntoView({block:"nearest"})})}
+else{delete f.dataset.dirty;bar(d.text||"Saved.",d.undo,refresh);await refresh()}
+}catch(err){bar(err.message,null,null,true)}finally{delete f.dataset.busy}});
+// the count in the title, and "show more" on the pages where answered rows go away
+function left(by){const n=document.querySelector("h1 .muted");if(n&&/\([\d,]+\)/.test(n.textContent))n.textContent=`(${Math.max(0,Number(n.textContent.replace(/\D/g,""))+by).toLocaleString("en")})`;
+const more=el("more");if(more?.dataset.skip!==undefined)more.href=`?skip=${Number(more.dataset.skip)+document.querySelectorAll("[data-row]:not([hidden])").length}`}
+
+// --- the "Move to…" picker ---
+let boxes=[],job=null,hits=[],at=0;
+async function pick(ids,from,name,button){if(!ids.length)return;
+job={ids,from:Number(from),button};
+const many=ids.length===1?"this post":`${ids.length.toLocaleString("en")} posts`;
+el("picker-title").textContent=job.from?`Move ${many} from ${name} to…`:`Put ${many} in…`;
+el("picker-in").value="";list();el("picker").showModal();el("picker-in").focus();
+try{boxes=await(await fetch("/boxes.json")).json();list()}catch(e){el("picker").close();bar("The sorter doesn't answer. Is it running?",null,null,true)}}
+function list(){const q=plain(el("picker-in").value).split(/[\s>]+/).filter(Boolean),recent=store.get("recent-boxes",[]);
+const rank=b=>{const end=plain(b.path.split(" > ").pop()),r=recent.indexOf(b.id);return(q.length&&end.startsWith(q[0])?0:q.length&&end.includes(q[0])?100:200)+(r<0?50:r)};
+hits=boxes.filter(b=>b.id!==job.from&&q.every(w=>plain(b.path).includes(w))).map(b=>[rank(b),b]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
+at=0;el("picker-list").replaceChildren(...hits.map((b,i)=>{const li=document.createElement("li"),up=b.path.split(" > "),end=up.pop(),s=document.createElement("strong"),m=document.createElement("span");
+li.id="pick-"+i;li.setAttribute("role","option");s.textContent=end;m.className="muted";m.textContent=(up.length?"in "+up.join(" > ")+" · ":"")+(recent.includes(b.id)?"used lately · ":"")+b.count;li.append(s,m);
+li.addEventListener("click",()=>go(i));return li}));
+if(!hits.length&&boxes.length){const li=document.createElement("li");li.className="muted";li.textContent="No box with these letters.";el("picker-list").append(li)}aim(0)}
+function aim(i){const all=el("picker-list").querySelectorAll("[role=option]");all[at]?.removeAttribute("aria-selected");at=Math.max(0,Math.min(i,hits.length-1));
+const x=all[at];x?.setAttribute("aria-selected","true");x?.scrollIntoView({block:"nearest"});x?el("picker-in").setAttribute("aria-activedescendant",x.id):el("picker-in").removeAttribute("aria-activedescendant")}
+el("picker-in").addEventListener("input",list);
+el("picker").addEventListener("keydown",e=>{if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();aim(at+(e.key==="ArrowDown"?1:-1))}else if(e.key==="Enter"){e.preventDefault();go(at)}});
+el("picker").addEventListener("click",e=>{if(e.target===el("picker"))el("picker").close()});
+async function go(i){const b=hits[i];if(!b)return;el("picker").close();const {ids,from}=job;
+if(await change({action:from?"move":"add",here:from,target:b.id,idlist:ids.join(",")}))store.set("recent-boxes",[b.id,...store.get("recent-boxes",[]).filter(x=>x!==b.id)].slice(0,5))}
+const cards=ids=>{const s=new Set(ids.map(String));return[...document.querySelectorAll("[data-post]")].filter(c=>s.has(c.dataset.post))};
+async function change(data){let d;try{d=await send("/bulk/selected",data)}catch(e){bar(e.message,null,null,true);return false}
+const next=el("skip");if(next&&data.action==="add"){  // a To sort post: on to the next one, like the keys 1 to 9, and Undo comes along
+try{sessionStorage.setItem("bar",JSON.stringify({text:d.text,undo:d.undo,back:location.pathname}))}catch(e){}location.href=next.href;return true}
+if(document.querySelector("[data-part]")){bar(d.text,d.undo,refresh);await refresh();return true}
+const out=cards(d.gone||[]),ticked=[...document.querySelectorAll("input[name=ids]:checked")];out.forEach(c=>{c.dataset.moved="1";show(c,false)});left(-(d.gone||[]).length);
+ticked.forEach(t=>{t.checked=false});window.ticks?.();
+bar(d.text,d.undo,()=>{out.forEach(c=>{delete c.dataset.moved;show(c,true)});left((d.gone||[]).length);out[0]?.scrollIntoView({block:"nearest"});window.ticks?.()});return true}
+window.changePosts=change;
+const press=b=>b.dataset.move==="ticked"?pick([...document.querySelectorAll("input[name=ids]:checked")].map(x=>x.value),b.dataset.from,b.dataset.name,b):pick([b.dataset.move],b.dataset.from,b.dataset.name,b);
+document.addEventListener("click",e=>{const b=e.target.closest?.("[data-move]");if(b){e.preventDefault();press(b)}});
+
+// --- previous / next: a page with posts on it remembers its list for the post you open from it ---
+const WALK="walk";
+document.addEventListener("click",e=>{const a=e.target.closest?.('[data-post] a[href^="/posts/"]');if(!a)return;
+const ids=[...new Set([...document.querySelectorAll("[data-post]:not([hidden])")].map(c=>Number(c.dataset.post)))];
+try{sessionStorage.setItem(WALK,JSON.stringify({url:location.pathname+location.search,title:document.querySelector("h1")?.firstChild?.textContent.trim()||"the list",ids}))}catch(x){}},true);
+const walked=()=>{try{return JSON.parse(sessionStorage.getItem(WALK))}catch(e){return null}};
+function walk(){const nav=el("walk"),w=walked();if(!nav||!w)return;const id=Number(nav.dataset.id),i=w.ids.indexOf(id);if(i<0)return;
+el("walk-back").href=w.url+"#post-"+id;el("walk-back").textContent="‹ Back to "+w.title;el("walk-n").textContent=`${(i+1).toLocaleString("en")} of ${w.ids.length.toLocaleString("en")}`;
+for(const [k,j] of [["walk-prev",i-1],["walk-next",i+1]]){const a=el(k);w.ids[j]?a.href="/posts/"+w.ids[j]:a.removeAttribute("href")}show(nav,true)}
+walk();
+// back from a post that has left this list: go to the next one that is still here
+if(location.hash.startsWith("#post-")&&!el(location.hash.slice(1))){const w=walked(),i=w?w.ids.indexOf(Number(location.hash.slice(6))):-1;
+if(i>=0){const n=w.ids.slice(i).find(x=>el("post-"+x));if(n)el("post-"+n).scrollIntoView({block:"center"})}}
+
+try{const b=JSON.parse(sessionStorage.getItem("bar"));sessionStorage.removeItem("bar");if(b)bar(b.text,b.undo,()=>{location.href=b.back})}catch(e){}
+
+// --- keys ---
+document.addEventListener("keydown",e=>{if(el("picker").open||e.altKey||typing(e.target))return;
+if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"&&!e.shiftKey&&last){e.preventDefault();undoLast();return}
+if(e.ctrlKey||e.metaKey)return;
+if(e.key==="m"||e.key==="M"){const n=document.querySelectorAll("input[name=ids]:checked").length;
+const b=n?document.querySelector('[data-move="ticked"]'):document.querySelector("[data-post]:hover [data-move],[data-post]:focus-within [data-move]")||document.querySelector("#side [data-move]");
+if(b){e.preventDefault();press(b)}}
+else if(e.key==="ArrowLeft"||e.key==="ArrowRight"){const a=el(e.key==="ArrowLeft"?"walk-prev":"walk-next");if(a?.getAttribute("href")&&!el("walk").hidden){e.preventDefault();location.href=a.href}}
+else if(e.key==="/"){const f=el("find")||document.querySelector("header input[type=search]");if(f){e.preventDefault();f.focus()}}});
+
+// --- what the sorter is doing, in the top bar on every page ---
+const run=el("running");let was=!run.hidden;
+async function look(){if(!document.hidden)try{const t=(await(await fetch("/busy")).json()).text;
+const ended=was&&!t;if(t){was=true;show(run,true);el("running-text").textContent=t}else if(was){was=false;run.classList.add("over");el("running-text").textContent="Finished. See Home"}
+if(t)run.classList.remove("over");
+if((t||ended)&&document.querySelector("[data-live]"))await refreshLive()}catch(e){}
+setTimeout(look,was?10000:60000)}
+async function refreshLive(){const r=await fetch(location.href);if(!r.ok)return;const d=new DOMParser().parseFromString(await r.text(),"text/html");
+document.querySelectorAll("[data-live]").forEach(o=>{const n=d.getElementById(o.id);if(n)o.replaceWith(document.importNode(n,true));
+else{const a=document.createElement("a");a.href=location.href;a.textContent="Show the result";a.addEventListener("click",e=>{e.preventDefault();location.reload()});o.removeAttribute("data-live");o.replaceChildren("Finished. ",a)}})}
+setTimeout(look,was?10000:60000);
+})()</script>

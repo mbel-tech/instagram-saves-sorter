@@ -158,18 +158,19 @@ def _fail(conn, pid: int, post, e: Exception, *, fetched: bool, lock) -> dict:
         LOG.exception("post %s failed", post["shortcode"], exc_info=e)
     gone = isinstance(e, F.FetchError) and getattr(e, "empty", False)
     claude_down = isinstance(e, (X.SignInError, X.ClaudeUnavailable))
+    pushback = isinstance(e, F.LoginTrouble)
     with lock:
-        if not claude_down:  # Claude's problem, not the post's: it stays unread, not failed
+        if not claude_down and not pushback:  # Claude's or Instagram's problem, not the post's: it stays unread
             _record(conn, pid, status="failed", error=msg)
         if gone:
             mark_empty(conn, pid)
         if claude_down:
             D.set_state(conn, "claude_problem", msg)
-        if isinstance(e, F.LoginTrouble):
+        if isinstance(e, F.LoginTrouble) and not getattr(e, "login_off", False):
             D.set_state(conn, "instagram_problem", msg)
     return {"ok": False, "error": msg,
             "fatal": isinstance(e, (F.MissingExtra, F.LoginTrouble, X.SignInError, X.ClaudeUnavailable)),
-            "fetch_failed": not fetched and not gone, "gone": gone}
+            "fetch_failed": not fetched and not gone, "gone": gone, "closed": bool(getattr(e, "closed", False))}
 
 
 def start_post(conn: sqlite3.Connection, pid: int, stages: Stages, lock=None) -> "Started | dict":
@@ -181,6 +182,9 @@ def start_post(conn: sqlite3.Connection, pid: int, stages: Stages, lock=None) ->
         post = D.get_post(conn, pid)
         if post is None:
             return {"ok": False, "error": "No such post"}
+        from .my_films import is_own
+        if is_own(post):
+            return {"ok": False, "error": "You added this film by hand: there is no Instagram post to read."}
         boxes = [(b["path"], D.effective_type(conn, b["id"]), AB.label(AB.get_about(conn, b["id"])))
                  for b in D.flat_boxes(conn)]
         meta = export_meta(conn, pid)
@@ -222,6 +226,21 @@ def _in_recipes(conn, pid: int, lock) -> bool:
         return any(D.effective_type(conn, b["id"]) == "recipes" for b in boxes)
 
 
+def _keep_big(conn, pid: int, shortcode: str, src, stages: Stages, lock) -> None:
+    """The same picture as the thumbnail, large enough to cut a detail from (big/<shortcode>.webp). Kept now
+    because downloads are deleted after reading, and asking Instagram again later costs requests."""
+    with lock:
+        boxes = {b["id"] for b in D.boxes_for_post(conn, pid)}
+        if boxes & (D.left_alone_boxes(conn) | D.hidden_boxes(conn)):
+            return
+    try:
+        F.make_thumb(src if isinstance(src, Path) else src.copy(),
+                     Path(stages.thumbs_dir).parent / "big" / f"{shortcode}.webp", F.BIG_WIDTH, 80)
+    except Exception as e:  # noqa: BLE001 - nice to have, like the thumbnail
+        from .log import LOG
+        LOG.warning("bigger copy of %s not kept: %s", shortcode, e)
+
+
 def finish_post(conn: sqlite3.Connection, st: Started, stages: Stages, lock=None) -> dict:
     """The local part (frames, speech, screen text) and Claude, then filing. Only the rare comments
     look-up touches Instagram here, and it waits its turn behind any download."""
@@ -239,6 +258,7 @@ def finish_post(conn: sqlite3.Connection, st: Started, stages: Stages, lock=None
                              Path(stages.thumbs_dir) / f"{post['shortcode']}.webp")
             except Exception:  # a thumbnail is nice to have; never fail the post for it
                 pass
+            _keep_big(conn, pid, post["shortcode"], thumb_src, stages, lock)
         photos = _ocr_images([p for p in got.images if p != got.thumb_src or not got.video])
         with step("whisper"):
             transcript = stages.transcribe(got.video) if got.video else ""
@@ -406,6 +426,8 @@ def _apply(conn, pid: int, post, ex: "X.Extraction", *, comments: list, transcri
         from . import products as PR
         if ex.suggested_type in PR.PRODUCT_TYPES:
             PR.save(conn, pid, ex.products)
+        from . import split as SP
+        SP.save(conn, pid, ex.things)  # several places or items: Needs a look offers to split it
         from . import checks
         checks.run_checks(conn, pid)
         from .bulk import auto_file_after_read
@@ -416,6 +438,8 @@ def _apply(conn, pid: int, post, ex: "X.Extraction", *, comments: list, transcri
         podcasts.file_one(conn, pid)  # shares a podcast: into the Podcasts box too
         from . import games_box
         games_box.file_one(conn, pid)  # about a videogame: into the Videogames box too
+        from . import filing_rules
+        filing_rules.file_one(conn, pid)  # shops, gift guides, Handmade, example_news, wineries, tattoos: fixed rules
         from . import profumi
         profumi.file_one(conn, pid)  # a perfume post read as Shopping: into Shopping > Profumi too
         from .recipes import refresh_quietly
@@ -597,6 +621,23 @@ def save_raw(conn: sqlite3.Connection, pid: int, caption: str, ex) -> None:
                      "VALUES (?, ?, ?, strftime('%s','now'))", (pid, caption or "", answer))
 
 
+NO_CAPTION = "none"
+INSTAGRAM_REASONS = {"video": "The video has to be watched or heard", "photos": "The photos carry what matters",
+                     "comments": "The comments may name it", NO_CAPTION: "No caption in your export"}
+
+
+def needs_instagram(conn: sqlite3.Connection) -> list[tuple[int, list[str]]]:
+    """Unread posts that captions can't settle, in reading order, each with why (keys of INSTAGRAM_REASONS).
+    A post that is in a Leave alone or hidden box is left out, even if it is in another box too; captions
+    still to be read are not in it."""
+    closed = D.left_alone_boxes(conn) | D.hidden_boxes(conn)
+    kept_out = {p for p, c in conn.execute("SELECT post_id, collection_id FROM post_collections") if c in closed}
+    todo = set(caption_queue(conn))
+    needs = {r[0]: [n for n in r[1].split(",") if n] for r in conn.execute("SELECT post_id, needs FROM caption_reads")}
+    return [(p, needs.get(p) or [NO_CAPTION]) for p in batch_queue(conn)
+            if p not in todo and p not in kept_out]
+
+
 def unread_count(conn: sqlite3.Connection) -> int:
     """Posts the background reader still has to do (not done, not failed before, not left alone)."""
     return len(batch_queue(conn, retry_failed=False))
@@ -648,6 +689,11 @@ def forget_claude_failures(conn) -> int:
             "'Claude could not be reached%' OR error LIKE 'Claude refused the sorter%')").rowcount
 
 
+def _posts_mark(conn) -> tuple:
+    """Changes when posts are added (Check for new posts, an import): the reading queue is then built again."""
+    return tuple(conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM posts").fetchone())
+
+
 def batch_queue(conn: sqlite3.Connection, *, box: int | None = None, redo: bool = False,
                 retry_failed: bool = True) -> list[int]:
     """Posts to understand: the To sort inbox first, then the rest, newest saves first; posts that failed
@@ -664,7 +710,8 @@ def batch_queue(conn: sqlite3.Connection, *, box: int | None = None, redo: bool 
         if inbox_first:
             inbox = {p["id"] for p in D.list_posts(conn, None)}
             posts = [p for p in posts if p in inbox] + [p for p in posts if p not in inbox]
-    alone = D.left_alone_posts(conn)
+    from .my_films import own_ids
+    alone = D.left_alone_posts(conn) | own_ids(conn)  # a film you added by hand has no Instagram post to read
     gone, wait = waiting_ids(conn)
     posts = [p for p in posts if p not in alone and p not in gone and p not in wait]
     if not redo:
@@ -678,28 +725,37 @@ def batch_queue(conn: sqlite3.Connection, *, box: int | None = None, redo: bool 
     return posts
 
 
+LONG_REST_S = 180  # a shorter wait is just the gap between two posts
+
+
 def run_batch(conn, stages: Stages, *, limit: int | None = 20, box: int | None = None, redo: bool = False,
               understand=understand_post, log=print, should_stop=lambda: False, exclude: set | None = None,
               pause_every: int = 0, pause_s: float = 0, wait=None, on_post=None, retry_failed: bool = True,
-              on_rest=None, pipelined: bool = False, on_result=None) -> dict:
+              on_rest=None, pipelined: bool = False, on_result=None, only=None, stop_after_closed: int = 6,
+              rest_s=None) -> dict:
     """Understand posts one at a time. limit=None reads every post in the queue. After every `pause_every`
     posts it rests `pause_s` seconds (wait(seconds) returns True if it was told to stop meanwhile).
     pipelined: while one post is transcribed, read and sent to Claude in the background, the next one is
     downloaded. Instagram still sees one request at a time, at the same pace. on_result(pid, out) is called
-    for every finished post.
-    summary["stopped"] is "" when the queue ran out, else "stopped", "reorder", "fatal", "fetch" or "repeated"
+    for every finished post. only(): the ids that may be read now, asked again before every post, so a box you
+    set to Leave alone during a long run is left alone from the next post on. rest_s(): seconds to wait before
+    the next post (the usual request budget unless given).
+    summary["stopped"] is "" when the queue ran out, else "stopped", "reorder", "fatal", "fetch", "closed"
+    (stop_after_closed posts in a row didn't open without a login; their ids are in summary["closed"]) or "repeated"
     (three failures in a row of any kind: something is wrong for every post, so stop downloading)."""
     import threading
     from concurrent.futures import ThreadPoolExecutor
     lock = threading.Lock() if pipelined else contextlib.nullcontext()
     summary = {"done": 0, "failed": 0, "errors": [], "stopped": ""}
     with lock:
-        queue = [p for p in batch_queue(conn, box=box, redo=redo, retry_failed=retry_failed)
+        queue = [p for p in (only() if only else batch_queue(conn, box=box, redo=redo, retry_failed=retry_failed))
                  if not exclude or p not in exclude]
         order = read_order(conn) if box is None else None
+        posts_now = _posts_mark(conn) if box is None else None
     if limit is not None:
         queue = queue[:limit]
     count = {"fetch_fails": 0, "fails": 0}
+    closed: list = []  # posts in a row that did not open without a login
 
     def handle(pid, code, out) -> str:
         if on_result:
@@ -708,8 +764,16 @@ def run_batch(conn, stages: Stages, *, limit: int | None = 20, box: int | None =
         if out["ok"]:
             summary["done"] += 1
             count["fetch_fails"] = count["fails"] = 0
+            closed.clear()
             return ""
         summary["failed"] += 1
+        if out.get("closed"):  # private or deleted, or Instagram has stopped answering visitors
+            closed.append(pid)
+            summary["errors"].append(f"{code}: {out['error']}")
+            if len(closed) < stop_after_closed:
+                return ""
+            summary["closed"] = list(closed)
+            return "closed"
         if not out.get("gone"):  # a deleted post says nothing about the next one
             count["fails"] += 1
         summary["errors"].append(f"{code}: {out['error']}")
@@ -753,23 +817,26 @@ def run_batch(conn, stages: Stages, *, limit: int | None = 20, box: int | None =
                 summary["stopped"] = "stopped"
                 break
             with lock:
-                changed = order is not None and read_order(conn) != order
-            if changed:
-                summary["stopped"] = "reorder"  # you picked another order: the caller builds the queue again
+                changed = order is not None and (read_order(conn) != order or _posts_mark(conn) != posts_now)
+            if changed:  # you picked another order, or Check for new posts (or an import) brought posts in:
+                summary["stopped"] = "reorder"  # the caller builds the queue again, so new saves go to the top
                 break
             if exclude is not None:
                 exclude.add(pid)
-            rest = F.BUDGET.wait_seconds()
+            rest = (rest_s or F.BUDGET.wait_seconds)()
             if rest > 0:  # the hourly or daily Instagram request budget is spent
                 log(f"Resting {rest / 60:.0f} min: enough Instagram requests for now ...")
                 from .log import LOG
-                LOG.info("times: resting %.0f s, the hourly or daily Instagram budget is spent", rest)
+                if rest_s is None or rest > LONG_REST_S:
+                    LOG.info("times: resting %.0f s, the hourly or daily Instagram budget is spent", rest)
                 if on_rest:
                     on_rest(rest)
                 if (wait or time.sleep)(rest):
                     summary["stopped"] = "stopped"
                     break
             with lock:
+                if only is not None and pid not in only():
+                    continue
                 code = D.get_post(conn, pid)["shortcode"]
             log(f"[{n}/{len(queue)}] {code} ...")
             if on_post:

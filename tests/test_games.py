@@ -43,7 +43,7 @@ def test_games_go_under_media_with_their_own_kind(tmp_path, export_data):
     index, groups = build(conn, tmp_path)
     assert "games" in GROUPS["media"][1] and DONE["games"] == "played" and TODO_STATUS["games"] == "to play"
     media = {p["title"]: p for p in groups["media"]["posts"]}
-    assert media["Hades"]["type"] == "games" and media["Hades"]["kind"] == "Games"
+    assert media["Hades"]["type"] == "games" and media["Hades"]["kind"] == "Videogames"
     assert media["Hades"]["done"] == "played" and media["Hades"]["statuses"][0] == "to play"
     assert media["Alien"]["kind"] == "Movies"
     media_index = next(g for g in index["groups"] if g["id"] == "media")
@@ -51,7 +51,7 @@ def test_games_go_under_media_with_their_own_kind(tmp_path, export_data):
 
 
 def test_media_kind_for_games_ignores_the_kind_field():
-    assert media_kind("games", "series") == "Games"
+    assert media_kind("games", "series") == "Videogames"
 
 
 def test_leave_alone_and_hidden_games_boxes_stay_off_the_phone(tmp_path, export_data):

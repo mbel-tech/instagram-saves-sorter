@@ -76,11 +76,15 @@ def test_claude_lists_products_only_for_shopping():
         def create(self, **kw):
             return Resp(self.d)
 
-    shop = X.extract({"model": "m"}, client=Client({"suggested_type": "shopping", "products": GUIDE}))
-    assert [p["name"] for p in shop.products] == ["Kaweco Sport", "Wool scarf", "Tea mug"]
-    film = X.extract({"model": "m"}, client=Client({"suggested_type": "films_tv", "products": GUIDE}))
-    assert film.products == []
-    assert "products" in X.SCHEMA["properties"] and "products" not in X.SCHEMA_CAPTION["properties"]
+    things = [dict(g, kind="shopping", city="") for g in GUIDE] + [{"kind": "places", "name": "Brutto shop",
+                                                                     "city": "Milan", "slide": "0"}]
+    shop = X.extract({"model": "m"}, client=Client({"suggested_type": "shopping", "things": things}))
+    assert [p["name"] for p in shop.products] == ["Kaweco Sport", "Wool scarf", "Tea mug"]  # not the shop itself
+    old_form = X.extract({"model": "m"}, client=Client({"suggested_type": "shopping", "products": GUIDE}))
+    assert [p["name"] for p in old_form.products] == ["Kaweco Sport", "Wool scarf", "Tea mug"]
+    film = X.extract({"model": "m"}, client=Client({"suggested_type": "films_tv", "things": things}))
+    assert film.products == [] and len(film.things) == 4
+    assert "things" in X.SCHEMA["properties"] and "things" not in X.SCHEMA_CAPTION["properties"]
     assert "looks_like" in X.SYSTEM and "several products" in X.CAPTION_ONLY
 
 

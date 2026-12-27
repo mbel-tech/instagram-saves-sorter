@@ -29,6 +29,16 @@ Re-importing a newer export is safe: new posts are added, and nothing you set is
 **Box setup.** `box_setup.json` in this folder gives collections their type, puts collections inside another box (for example city collections inside "Altri posti") and marks boxes to **Leave alone** (inspiration boards that should never be read by AI or checked for duplicates). It is applied only when an import first brings a collection in, so what you change in the app later stays. You can also do all of this on each box's page: its type, **Move this box into**, **Leave alone** and **Show on phone dashboard**.
 
 ## Understand posts with AI (optional)
+**The Instagram login is off until you turn it on** (Settings, **Instagram login**). While it is off, the sorter never
+uses your login: no downloads, no weekly check. It reads only the captions in your export. The home page shows how many
+there are and what they cost before you press the button, and **Posts that still need Instagram** lists the posts a
+caption couldn't settle, by what is missing. The button **Open N posts without your login** reads those the way a
+visitor without an account sees them: speech, on-screen text, photos and about 12 comments each. It is slow on
+purpose (about one post every 2 minutes, at most 100 requests an hour and 1,000 a day; `SORTER_PUBLIC_HOURLY_REQUESTS`
+and `SORTER_PUBLIC_DAILY_REQUESTS` change that), stops at the first refusal for 24 hours, and carries on after a
+restart. Private posts don't open this way. Keep a VPN off while it runs. Posts done from the caption get no picture. The steps below about
+downloads apply when the login is on. `SORTER_INSTAGRAM_LOGIN=1` or `0` overrides the setting.
+
 1. Install the extra tools: `py -m pip install -e ".[ai]"` (the first run also downloads the speech model, about 500 MB).
 2. Log in to Instagram in **Firefox** on this computer. The tool uses that login to download one post at a time, about every 12 to 15 seconds, and never posts, likes or changes anything. If you use another browser, set `SORTER_BROWSER` (for example `chrome`, though Chrome on Windows often locks its cookies) or export a `cookies.txt` file and set `SORTER_COOKIES` to its path.
 3. Sign in to Claude: run `ant auth login` (from the Anthropic CLI), or set `ANTHROPIC_API_KEY`. It uses Claude Haiku, which costs roughly a tenth of a cent per post.
@@ -44,7 +54,7 @@ Re-importing a newer export is safe: new posts are added, and nothing you set is
 
    From a terminal instead: `py -m sorter understand` (all posts; `--limit 20` for a few, `--redo` to read them again, `--box 12` only box 12).
 
-Downloads are deleted after each post. Only a small thumbnail is kept (set `SORTER_KEEP_MEDIA=1` to keep the videos). Other settings: `SORTER_FETCH_GAP` (seconds between downloads, default 12), `SORTER_WHISPER_MODEL` (default `small`; `medium` is better and slower), `SORTER_MODEL` (default `claude-haiku-5-5`).
+Downloads are deleted after each post. Only a small thumbnail and one larger copy of the same picture (at most 1080 pixels wide, in the data folder's `big`, for the scrapbook) are kept; saves in a **Leave alone** or hidden box get no larger copy (set `SORTER_KEEP_MEDIA=1` to keep the videos). Other settings: `SORTER_FETCH_GAP` (seconds between downloads, default 12), `SORTER_WHISPER_MODEL` (default `small`; `medium` is better and slower), `SORTER_MODEL` (default `claude-haiku-5-5`).
 
 Nothing is merged and no box is made without your click. See **Duplicates** in the header for posts that look like the same place, artist, product, title or link.
 
@@ -106,7 +116,7 @@ saves on Instagram, using your Firefox login, puts them in the right boxes (or T
 phone dashboard.
 
 1. Stay logged in to Instagram in Firefox on this PC.
-2. Turn the weekly check on once: `py -m sorter schedule on` (`py -m sorter schedule off` turns it off). It runs
+2. Turn on **Instagram login** in Settings, then turn the weekly check on once: `py -m sorter schedule on` (`py -m sorter schedule off` turns it off). It runs
    on Sundays from 10:00, at a random time within 4 hours. If the PC was off, it runs soon after the PC is next on, with you logged in and online.
    You can also turn it on and off on the **Settings** page.
 3. Or press **Check for new saves now** on the Settings page, or run `py -m sorter sync`.
@@ -133,13 +143,21 @@ What it does and doesn't do:
 - Posts you unsave on Instagram stay here.
 - Runs started by the schedule write to `sync.log` in the library folder.
 
+**Test: reading public posts with no Instagram account.** Close the sorter, then run `py -m sorter try-public`. It opens
+up to 20 random saves the way a visitor without an account would, and counts how many give speech, on-screen text,
+photos and comments. Your login is never read or sent, Claude is not used, and nothing in your library changes. Posts
+in a Leave alone or hidden box are never picked. It keeps the slow pace, and at the first refusal it stops and the
+sorter asks Instagram nothing for 24 hours. The counts are also saved in `public-test.txt` in the library folder.
+
 ## Needs a look
 Everything the sorter isn't sure about lands in one list, **Needs a look** in the header, grouped by kind:
 comments that disagree on a name, posts that may be in the wrong box, posts with nothing to call them (a place
 without a name, a film without a title), and the address check's "address differs", "not found" and "may be
 closed". Each row has one-tap answers: **It's right**, **Fix** (type the right value), **Ignore**, and where it
 fits a specific button such as "Use "Bar Basso"" or "Move to Films and TV". **Ignore all of these** closes a whole
-kind. An ignored doubt comes back only if what it was about changes. Posts in Leave alone boxes never get one.
+kind. Answers wait in the same queue as on To sort: the row shows a green "✓ Queued", **Take back** removes it, and
+**Apply** at the top does them all with one reload. **Several things here**, the scans and **Look for different
+spellings again** act at once. An ignored doubt comes back only if what it was about changes. Posts in Leave alone boxes never get one.
 
 **Moving a post out of an Instagram collection** only hides it there inside the sorter (Instagram is never
 changed); the post page says "Hidden from …" with an Undo, and later imports don't put it back.
@@ -151,7 +169,7 @@ confirmed" beside a guessed address, name or date. Fields filled before this ver
 
 ## Places and dates
 
-- **What a box is about.** A place box can say which city or country it is about ("Milanazione" is about Milan, Italy; "Giapponesaziooone" about Japan). Set it on the box page. The city boxes from your export start with the values in `box_setup.json`, set once; anything you change on the box page is kept. The AI is told this when it reads a post, so it writes "Milan" as the city, not "Milanazione".
+- **What a box is about.** A place box can say which city or country it is about ("Milanazione" is about Milan, Italy; "Giapponesaziooone" about Japan). Set it on the box page, under **Box settings and export**. The city boxes from your export start with the values in `box_setup.json`, set once; anything you change on the box page is kept. The AI is told this when it reads a post, so it writes "Milan" as the city, not "Milanazione".
 - **Pin in another city.** When a place's pin is more than 60 km from the city on its card, or fits none of the city or country boxes it's in, it goes to Needs a look with "Move to [the box about that city]" when there is one. Moving also puts that city on the card. A post in two city boxes is fine as long as one fits.
 - **A place with no city.** A place in a places box with a name but no city gets a doubt, with the box's city offered.
 - **Same place on the map.** Two posts that the address check matched to the same OpenStreetMap place show on the Duplicates page as "Same place on the map". Merging is still your click.
@@ -167,12 +185,13 @@ City and venue look-ups use OpenStreetMap only (free, one a second) and happen a
 - **Search with filters:** the search page has type, box, city, status and year saved beside the words. **Save this search** keeps it under a name (in Settings, so it survives updates), and saved searches show as chips on the search page. The phone's search has the same filters and can save searches on the phone.
 - **Near me (phone):** on a place or tattoo list, **Near me** sorts by distance and shows it ("350 m"). On the map it centres on you. Your position stays on the phone and is never sent anywhere.
 - **Trip shortlist (phone):** pick a city chip in a places box. Places you want to go to come first, each with **Open in Maps**.
-- **Export for Google My Maps (PC):** on a places box, the button downloads a KML file with names, notes and pins (only the city you picked, if you picked one). Import it at mymaps.google.com, or send it to a friend.
+- **Export for Google My Maps (PC):** on a places box, the button under **Box settings and export** downloads a KML file with names, notes and pins (only the city you picked, if you picked one). Import it at mymaps.google.com, or send it to a friend.
 
 ## Films, books and tidy names
 
 - **Films and series** are looked up on Wikidata, **books** on Open Library (both free, no account). When there's one clear match (same title, and same year if the card has one), the empty year, director or writer, and kind are filled in, and the title shows ✓ confirmed. When several films share the title, Needs a look asks "Which one is it?" with up to three to pick from. No match leaves the card as it is, and a field you typed is never changed. This runs after "Understand all" has read everything, and the **Look it up** button on a film or book does it at once.
 - **Same film or book twice** shows on the Duplicates page.
+- **A film you didn't save on Instagram** goes in `my_films.json`. It joins your films box as "to watch" at the next start, once. After that, change it in the app. The format is at the top of `sorter/my_films.py`.
 - **Where to watch:** filled from TMDB only if you've added your free key in Settings (see "Safety net").
 - **Tidy names:** Needs a look has a section like "City: Milan (31), Milano (12), milan (2)", with **Use "Milan" for all** and **Not the same**. It covers cities, countries and tags. Using one rewrites the cards in one go (undo it under Changes), and posts read later get that spelling too. Spellings count as the same when they differ only by case or accents, are a letter or two apart, or, for cities, are the same place on the map (Gdańsk and Danzica).
 
@@ -213,20 +232,25 @@ updates the Doc now. If Settings says the sign-in has run out, run `py -m sorter
 
 - **Three from your saves:** the phone home page (and the large widget) shows three things still to do each day, leaning towards older saves. Publishing includes two weeks of picks, so they change daily between publishes.
 - **Weekly digest:** after a weekly check, both home pages say what came in ("12 new saves: 5 places, 3 films and tv, 2 you had already saved").
-- **Still want it?** (PC, from Stats): ten saves at a time that are over two years old and untouched. **Keep** or **Let go**. Let go hides a post from your boxes and the phone; nothing is deleted. Search with "Only ones I let go" to find it, and **Bring it back** on its page. A post page also has a **Let go** button.
-- **Saved again and again:** merged posts show "saved 4 times". **Stats** (header) shows saves per week, the accounts you save most, and the boxes growing fastest.
+- **Still want it?** (PC, at the bottom of the side list): ten saves at a time that are over two years old and untouched. **Keep** or **Let go**. Let go hides a post from your boxes and the phone; nothing is deleted. Search with "Only ones I let go" to find it, and **Bring it back** on its page. A post page also has a **Let go** button.
+- **Saved again and again:** merged posts show "saved 4 times". **Stats** (at the bottom of the side list) shows saves per week, the accounts you save most, and the boxes growing fastest.
 - **Pick for me** (phone): on To watch, To read and every box, it opens a random one.
 - **Ask in words** (PC search): "cafés in Copenhagen good for working". One small Claude call turns the question into filters and search words, costing a fraction of a cent.
 - **This is wrong, read again:** on a read post, add an optional hint ("it's the bar, not the hotel") and it reads the post again. Guessed fields may be replaced; fields you typed never are.
-- **Spot check** (from Stats): 20 random AI-filled cards for Right or Wrong, with a running score per type ("Places 46 of 50 right").
+- **Spot check** (at the bottom of the side list): 20 random AI-filled cards for Right or Wrong, with a running score per type ("Places 46 of 50 right").
 
 ## Sort the pile
 
-**To sort** groups the pile for you: posts Claude would put in the same box sit together ("Put in Altri posti > Milanazione (37)"), then new boxes it proposed (names like "Recipes" and "recipe" count as one), then posts by what they were read as, then posts not read yet. Each group shows a few pictures; **File 37** puts them all in that box, **See all** lets you untick the ones that don't belong first, and **Make it and file** creates a proposed box.
+**To sort** groups the pile for you: posts Claude would put in the same box sit together ("Put in Altri posti > Milanazione (37)"), then new boxes it proposed (names like "Recipes" and "recipe" count as one), then posts by what they were read as, then posts not read yet. Each group shows a few pictures; **File 37** puts them all in that box, **Check 12 at a time** goes through them in pages, **Show all** lets you click out the ones that don't belong first, and **Make the box and file** creates a proposed box.
 
+- **Queue, then Apply:** a press on the To sort page (File, Ignore, make a box, Same as this box, Undo) only queues it: the group turns green with "✓ Queued". Press as many as you like, then **Apply** at the top does them all at once and the page reloads once. **Take back** removes one that is waiting. The queue survives leaving the page. Only the posts you saw when you pressed are filed, and each change gets its own line on Recent changes. Sort, One at a time and an opened group use the same queue: the next posts come up without a reload, and Z takes back the last press.
 - **On its own:** after reading a post, the app files it by itself when Claude named a box you already have, the box is the right type, the box isn't left alone and nothing about the post needs a look. The switch is on the To sort page. The "Filed by itself" group lists what it did, with Undo for one post or the whole day. A post you take back out is never filed again by itself.
 - **One by one:** on a To sort post, press 1 to 9 for the box choices, S to skip, Z to undo the last thing you did.
-- **Ticking several:** on any box page, tick posts and use the bar at the bottom to move, tag or take them out.
+- **Move to…:** on every card in a box or in search, and next to each box on a post's page. Press it (or point at the card and press **M**), type a few letters of the box, press Enter. The post moves at once, the page stays where it was, and the bar at the bottom has **Undo** (also Ctrl+Z). The boxes you used last come first. Moving from a box also takes the post out of the boxes inside it. Leave alone and hidden boxes are never offered, and posts that are only in one of them have no Move button.
+- **Ticking several:** tick posts in a box or in search and use the bar at the bottom to move, tag or take them out. Shift+click ticks a whole row of posts; **Tick all shown** ticks everything the box shows.
+- **Finding one inside a box:** press **/** and type: only matching cards stay.
+- **Going through a box:** open a post from a box, a search or a list and use **Previous** and **Next** (or the arrow keys), then **Back to** the same place in the list.
+- **Reading** shows in the top bar of every page while it runs, and says when it has finished.
 - **Changes:** every bulk action is listed under Changes with an Undo button, and a backup is made before each undo.
 
 Taking a post out of a box that came from Instagram only hides it here: nothing is written to Instagram, and the next import won't put it back.
@@ -240,9 +264,9 @@ each. Thumbnails are not backed up: they come back when a post is read again.
 - `py -m sorter restore --list` shows them; close the sorter, then `py -m sorter restore <name>` puts one back.
   The library as it was a moment before is kept as a backup too, so a restore can be undone.
 
-**Status line.** The top of the home page says in one sentence each whether the Instagram login, Claude, the weekly
-check, the phone publish and the last backup are fine (green) or need you (red), and how long reading has left.
-The Claude credits used this month and a rough cost are shown under it; set the prices on Settings.
+**Status line.** The home page says in one sentence each whether the Instagram login, Claude, the weekly
+check, the phone publish and the last backup are fine (green, at the bottom) or need you (red, at the top), and how long reading has left.
+The Claude credits used this month and a rough cost are shown at the bottom; set the prices on Settings.
 
 **Posts no longer on Instagram.** Instagram gives the same empty answer for deleted and private posts, so the
 sorter asks twice, a week apart (the second try comes with the weekly check). Then the post is marked "No longer
@@ -255,6 +279,13 @@ to try again. They are listed under "No longer on Instagram" on the home page.
 **Update button.** On Settings, **Update and restart** gets the newest version (`git pull`), installs anything new
 it needs, and restarts the sorter in a new window. The post being read is finished first, and reading carries on
 after the restart. If the folder has hand edits, or anything fails, nothing is changed and it says why.
+
+**An older sorter still open.** After `git pull`, `py -m sorter` checks what holds 127.0.0.1:8765. If it is a sorter
+running older code (for example the window Update and restart opened), it asks it to close, waits for the post being
+read and any phone upload to finish, then starts the new version. A sorter from before this check is stopped by its
+process number, only after checking it answers like the sorter and is a Python program. Any other program on the port
+is never touched. If the same version is already running, nothing restarts. `py -m sorter publish` warns when an
+older sorter is still open, because its automatic publish can send the old phone files again.
 
 **Where to watch (optional).** To look up where films and series stream, get a free TMDB key
 (themoviedb.org → Settings → API → "API Key", v3) and paste it on the sorter's **Settings** page under
@@ -290,6 +321,21 @@ The PC builds a read-only copy of your boxes and uploads it to Cloudflare Pages 
 7. On the iPhone, open the page in Safari, log in with the code, then Share → **Add to Home Screen**. If the code login keeps failing inside the Home Screen app, use the page in Safari instead.
 
 Untick **Show on phone dashboard** on any box you want to keep off the phone (boxes you **Leave alone** still go up unless you untick this too). What goes up for each post: its title, summary, card fields (including coordinates), notes, tags, the author's handle, the transcript and on-screen text the AI read, the save date, dates of events, and a small thumbnail. No videos, no Instagram media links, and nothing from boxes you keep off the phone.
+
+For the scrapbook it also sends the days and times, your stickers, lines and cuts, and one sharper photo (at most 1080 pixels wide) for each save that is in it.
+
+## Your scrapbook
+
+A paper notebook on the phone dashboard, one page per day, of the saves you really used. Open it from the phone's Home.
+
+- **Getting in.** A save enters by itself when you tap a done status on the phone or the PC: been, loved, watched, read, played, listened, cooked, made it, bought, done (tattoos). Anything else, such as a wish or some art, goes in with **Tape it in** on its card. Saves you marked done before this feature don't enter by themselves, because their day isn't known.
+- **On a page.** Tap a scrap to add a sticker or one line, change its day, cut its photo, or take it out. Swipe or tap the date at the bottom to turn the page.
+- **Cutting.** *Stamp* cuts up to three details of the photo with a stamp-shaped cutter. *Rough cut* follows the line you draw with your finger.
+- **Sharp photos.** New reads keep a larger copy of the photo. When you cut an older save, the PC opens that one post again without your login (3 or 4 requests, at the usual slow pace, once per save). If Instagram refuses, the usual 24-hour stop starts. If the post shows another picture now, the small photo stays.
+- **From phone to PC.** Your changes show on the phone at once. The PC looks for them about every half hour, when at least 2 hours have passed since the last publish, and then publishes.
+- **Leave alone** and hidden boxes never take part, even when the save is in another box too.
+
+The app never writes a line or picks a sticker, and Claude is not used here. The typefaces are Mansalva (SIL Open Font License) and Special Elite (Apache License 2.0); their licences are in `sorter/dashboard/fonts`.
 
 ## Taps from your phone
 

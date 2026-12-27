@@ -148,6 +148,7 @@ def build_snapshot(conn: sqlite3.Connection, *, hidden_boxes: list[int], now: in
     PC.ensure_table(conn)
     checks = {r["post_id"]: r for r in conn.execute("SELECT post_id, status, found_address, url, query FROM place_checks")}
     from .. import products as PR
+    from ..my_films import is_own
     prods = PR.for_posts(conn, set(published))  # only published posts: hidden-only ones never get here
     index_posts, cards, thumbs = [], {}, []
     names = {r["id"]: r["name"] for r in visible}
@@ -177,7 +178,7 @@ def build_snapshot(conn: sqlite3.Connection, *, hidden_boxes: list[int], now: in
             entry["pr"] = prs  # one row per product on the phone, each with its own picture
             thumbs.extend(f"{r['shortcode']}-p{x['i']}" for x in prs if x["img"])
         index_posts.append(entry)
-        cards[pid] = {"id": pid, "sc": r["shortcode"], "url": f"https://www.instagram.com/p/{r['shortcode']}/",
+        cards[pid] = {"id": pid, "sc": r["shortcode"], "url": r["url"] if is_own(r) else f"https://www.instagram.com/p/{r['shortcode']}/",
                       "author": r["author"], "saved": r["saved_at"], "fields": f, "summary": r["summary"] or "",
                       "notes": r["notes"] or "", "tags": r["tags"] or "", "transcript": r["transcript"] or "",
                       "screen_text": r["screen_text"] or "",
@@ -250,6 +251,8 @@ def _taps(conn, index: dict, cards: dict, visible) -> None:
                 card["statuses"] = opts
         flags = []
         for g in CK.groups(conn):
+            if g["check"] in CK.PC_ONLY:  # answered only on the PC (Split needs it): not sent to the phone
+                continue
             for f in g["flags"]:
                 if f["post_id"] in cards and len(flags) < 300:
                     flags.append({"id": f["id"], "post": f["post_id"], "kind": g["title"], "msg": f["message"],

@@ -21,7 +21,7 @@ test("filterPosts by kind and status", () => {
 
 test("chipsFor: Media gets kind chips, statuses follow the kind", () => {
   const media = { id: "media", view: "list", posts };
-  assert.deepEqual(V.chipsFor(media, "All").kinds, ["All", "Movies", "TV series", "Books", "Games", "Podcasts"]);
+  assert.deepEqual(V.chipsFor(media, "All").kinds, ["All", "Movies", "TV series", "Books", "Videogames", "Podcasts"]);
   assert.deepEqual(V.chipsFor(media, "Books").statuses, ["to read", "read"]);
   assert.deepEqual(V.chipsFor({ id: "places", view: "map", posts: [] }, "All").kinds, []);
 });

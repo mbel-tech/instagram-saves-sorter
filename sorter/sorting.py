@@ -18,6 +18,7 @@ import time
 from . import bulk as BK
 from . import db as D
 from . import learning as LR
+from . import names as N
 
 SIZE = 12  # posts at a time until the person picks their own number
 MAX_SIZE = 100
@@ -66,6 +67,95 @@ def ignore_posts(conn: sqlite3.Connection, ids: list[int]) -> int | None:
     return BK.new_batch(conn, "ignore", f"Ignored {len(steps)}", steps)
 
 
+# -- changes queued on the To sort page ---------------------------------------------------------------------
+TO_SORT = ("file", "ignore", "new", "same", "skip")  # queued changes to posts in To sort
+
+
+def _apply_one(conn: sqlite3.Connection, item: dict, inbox: "set[int] | None") -> str:
+    """One queued change, as its own batch. inbox: the posts in To sort now (None when the change isn't about To
+    sort). Returns what it did; raises ValueError when it can't be done."""
+    do = item.get("do")
+    if do == "undo_one":
+        pid, box = int(item["post_id"]), int(item["box_id"])
+        if conn.execute("SELECT 1 FROM post_collections WHERE post_id = ? AND collection_id = ? AND how = 'auto'",
+                        (pid, box)).fetchone() is None:
+            raise ValueError("That post was already taken back.")
+        BK.undo_one(conn, pid, box)
+        return "Took back 1 auto-filed post"
+    if do == "undo_run":
+        row = conn.execute("SELECT id, label FROM batches WHERE id = ? AND kind = 'auto'",
+                           (int(item["batch_id"]),)).fetchone()
+        if row is None:
+            raise ValueError("No such auto-filing run.")
+        BK.undo(conn, row["id"])
+        return f"Undid {row['label']}"
+    if do in ("flag", "flags_ignore"):
+        from . import checks as CK
+        return CK.apply_queued(conn, item)
+    if do in ("name_use", "name_decline"):
+        from . import tidy as TD
+        return TD.apply_queued(conn, item)
+    if do not in TO_SORT:
+        raise ValueError("Unknown change.")
+    # Only the posts the person saw when they pressed, and only those still in To sort: never a post that joined
+    # the group since, and never one that is in a box by now (a Leave alone or hidden one included).
+    ids = [i for i in dict.fromkeys(int(x) for x in item["ids"]) if i in inbox]
+    rest = [i for i in dict.fromkeys(int(x) for x in item.get("rest") or []) if i in inbox and i not in ids]
+    if not ids and not rest:
+        raise ValueError("None of these posts are in To sort any more.")
+    said = _apply_ids(conn, do, item, ids) if ids else ""
+    if rest:  # the posts clicked out on a Sort page
+        said = ", ".join(x for x in (said, _apply_ids(conn, "ignore" if item.get("rest_do") == "ignore" else "skip",
+                                                      item, rest).lower()) if x)
+    return said
+
+
+def _apply_ids(conn: sqlite3.Connection, do: str, item: dict, ids: list[int]) -> str:
+    if do == "skip":
+        skip(conn, ids)
+        return f"Skipped {len(ids)}"
+    if do == "ignore":
+        ignore_posts(conn, ids)
+        return f"Ignored {len(ids)}"
+    if do == "new":
+        batch = BK.make_box_and_file(conn, ids, str(item.get("name") or ""), str(item.get("type") or "none"))
+    else:
+        box = next((b for b in target_boxes(conn) if b["id"] == int(item["box_id"])), None)
+        if box is None:
+            raise ValueError("That box is gone, or marked Leave alone or hidden.")
+        label = ""
+        if do == "same":
+            name = str(item.get("name") or "")
+            N.remember(conn, name, box["id"])
+            label = f'"{name}" is the same as "{box["path"].split(" > ")[-1]}": filed {len(ids)}'
+        by_hand = item.get("how") == "hand"  # one card, looked at: counts as filed by hand, as it does without a queue
+        batch = BK.file_posts(conn, ids, box["id"], how="hand" if by_hand else "bulk",
+                              label=label or (f'Filed into "{box["path"].split(" > ")[-1]}"' if by_hand else ""))
+    return conn.execute("SELECT label FROM batches WHERE id = ?", (batch,)).fetchone()[0]
+
+
+def apply_queue(conn: sqlite3.Connection, items: list[dict]) -> dict:
+    """Do the queued changes in the order they were pressed. One that can't be done never stops the others."""
+    done, problems = [], []
+    inbox: set[int] | None = None
+    for item in items:
+        if inbox is None and item.get("do") in TO_SORT:
+            inbox = {p["id"] for p in D.list_posts(conn, None)}
+        try:
+            done.append(_apply_one(conn, item, inbox))
+            if item["do"] in ("file", "ignore", "new", "same"):
+                inbox -= {int(x) for x in item["ids"]}
+                if item.get("rest_do") == "ignore":
+                    inbox -= {int(x) for x in item.get("rest") or []}
+            elif item["do"] != "skip":
+                inbox = None  # an undo or an answer on Needs a look can change what is in To sort
+        except KeyError:
+            problems.append(f"{item.get('label') or 'A change'}: something was missing from it.")
+        except (ValueError, TypeError) as e:
+            problems.append(f"{item.get('label') or 'A change'}: {e}")
+    return {"done": done, "problems": problems}
+
+
 # -- skips and queues ----------------------------------------------------------------------------------------
 def skip(conn: sqlite3.Connection, ids: list[int]) -> None:
     ensure_table(conn)
@@ -95,15 +185,16 @@ def big_wins(conn: sqlite3.Connection, n: int = 3) -> list[dict]:
     return _box_groups(conn)[:n]
 
 
-def page(conn: sqlite3.Connection, key: str = "", size: int | None = None) -> dict | None:
+def page(conn: sqlite3.Connection, key: str = "", size: int | None = None,
+         exclude: "set[int] | frozenset[int]" = frozenset()) -> dict | None:
     """The next page of posts for one box: the group named by key while it has posts left, else the biggest one.
     Skipped posts stay out until the person asks for them again, so a page never loops through the same posts.
-    None when nothing is left but skipped posts (or nothing at all)."""
+    exclude: posts queued in the browser and not applied yet. None when nothing is left to show."""
     size = size or get_size(conn)
     skipped = _skipped_at(conn)
     groups = []
     for g in _box_groups(conn):
-        left = [i for i in g["ids"] if i not in skipped]
+        left = [i for i in g["ids"] if i not in skipped and i not in exclude]
         if left:
             groups.append({**g, "ids": left, "count": len(left)})
     if not groups:

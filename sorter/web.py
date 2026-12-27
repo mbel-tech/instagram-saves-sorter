@@ -10,28 +10,30 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .log import log_path
-from . import config, dupes, geocode as geo, linkinfo, placecheck as PC
+from . import config, dupes, geocode as geo, linkinfo, placecheck as PC, scrapbook
 from . import db as D
 from . import pipeline as PL
 from .cards import get_card, groups_from_posts, in_group, save_card, search
 from .box_setup import apply_setup, create_missing, load_setup, refile_suggested
 from .export_parser import read_export
-from .publish.snapshot import load_settings, set_phone_hidden
+from .publish.snapshot import TITLE_FIELDS, load_settings, set_phone_hidden
 from .runner import Runner
 from .importer import import_export
 from .types import BUY_STATUSES, RESOURCE_STATUSES, STATUSES, TYPES
 
 TYPE_LABELS = {k: t.label for k, t in TYPES.items()}
+HEADING_FIELDS = (*TITLE_FIELDS, "project")
 LOCAL_HOSTS = ["127.0.0.1", "localhost"]
 MAX_UPLOAD_BYTES = 4 * 1024 * 1024 * 1024
 PICTURE_MAX_BYTES = 20 * 1024 * 1024
+DUPLICATES_SHOWN = 30  # groups on one page
 
 
 def _date(ts: int) -> str:
@@ -65,15 +67,27 @@ BUSY_PUBLISHING = "The phone dashboard is already being published. Wait a minute
 
 
 def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand: bool | None = None) -> FastAPI:
+    from . import instances as INST
+    me = {"app": INST.APP, "code": INST.code_id(), "commit": INST.commit(), "pid": os.getpid(),
+          "started": datetime.now(timezone.utc).isoformat(timespec="seconds")}  # the code this copy started with
     app = FastAPI(title="Instagram sorter")
     here = Path(__file__).parent
     templates = Jinja2Templates(directory=str(here / "templates"))
     templates.env.filters["date"] = _date
+    from .my_films import is_own
+    templates.env.tests["own_film"] = is_own  # added by hand: no Instagram post to open or read
     app.mount("/static", StaticFiles(directory=str(here / "static")), name="static")
     conn = D.connect(db_path)
     lock = threading.RLock()  # one shared connection; serialise every use of it
     try:
         create_missing(conn, load_setup())  # boxes the setup file asks for, such as new sub-boxes
+        from . import box_cleanup as BC
+        from .log import LOG
+        try:
+            for line in BC.run(conn):  # boxes in the wrong place go back, look-alikes become one (once, undoable)
+                LOG.info("box cleanup: %s", line)
+        except Exception:  # noqa: BLE001 - the cleanup never stops the backfills below
+            LOG.exception("box cleanup failed")
         refile_suggested(conn)  # read posts whose suggested box now files by itself
         from . import repos as RP
         RP.backfill(conn)  # posts read before the Repos box existed (no Claude call)
@@ -83,9 +97,14 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
         PODS.backfill(conn)  # podcast posts read before the Podcasts box existed (no Claude call)
         from . import games_box as GAMES
         GAMES.backfill(conn)  # game posts read before the Videogames box existed (no Claude call)
+        from . import filing_rules as FR
+        FR.ensure_boxes(conn)  # Handmade inside your Shopping box, made once
+        FR.backfill(conn)  # shops, gift guides, Handmade, example_news, wineries, tattoos (no Claude call)
         from . import profumi as PF
         PF.ensure_box(conn)  # Profumi inside your Shopping box, made once
         PF.backfill(conn)  # perfume posts read before Profumi existed (no Claude call)
+        from . import my_films as MF
+        MF.add_missing(conn)  # films you added by hand in my_films.json (no Claude call, no Instagram)
     except Exception:  # noqa: BLE001 - a bad setup file never stops the app starting
         pass
     try:
@@ -113,6 +132,15 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
     from . import usage
     usage.enable(db_path)
     runner = Runner(db_path, stages, busy, on_done=publish_after_run)
+    if auto_understand:
+        runner.sharpen_when_idle()  # sharp photos for older saves you cut in the scrapbook
+
+    if os.environ.get("SORTER_AUTO_PUBLISH", "1") != "0":
+        def publish_now():  # the caller holds `publishing`, like the Publish button does
+            from .publish import deploy as DP
+            DP.publish(conn, config.data_dir(), site_root(), lock=lock)
+        from . import auto_publish as AP
+        AP.start(conn, config.data_dir(), lock=lock, publishing=publishing, publish=publish_now)
 
     def first_catch_up():
         from . import checks as CK
@@ -137,17 +165,10 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
     if auto_understand:
         runner.resume_if_wanted()  # the PC was switched off mid-run: carry on
 
-    def pictures_at_start():
-        """Covers, posters and landmark photos for posts read before pictures existed (free catalogues only,
-        no Instagram, no Claude). Before, this ran only when an Understand all run finished."""
+    if auto_understand:  # covers, posters and landmark photos (free catalogues only, no Instagram, no Claude)
         from . import pictures as PX
-        try:
-            PX.fetch_all(conn, data_dir=config.data_dir(), lock=lock)
-        except Exception as e:  # noqa: BLE001 - pictures are a bonus
-            from .log import LOG
-            LOG.warning("pictures at start stopped: %s", e)
-    if auto_understand:
-        threading.Thread(target=pictures_at_start, name="pictures-at-start", daemon=True).start()
+        threading.Thread(target=PX.keep_fetching, args=(conn,), name="pictures", daemon=True,
+                         kwargs={"data_dir": config.data_dir(), "lock": lock}).start()
 
     catching = {"thread": None, "stop": threading.Event(), "done": 0, "total": 0, "result": None}
 
@@ -201,15 +222,17 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
         return pairs
 
     @app.post("/boxes/merge")
-    def boxes_merge(keep: int = Form(...), goes: int = Form(...)):
+    def boxes_merge(keep: int = Form(...), goes: int = Form(...), back: str = Form("same-boxes")):
         from . import box_merge as BM
+        back = back if back in ("same-boxes", "theme-boxes") else "same-boxes"
         with lock:
             try:
                 n = BM.merge(conn, keep, goes)
             except ValueError as e:
-                return RedirectResponse(f"/settings?message={quote(str(e))}#same-boxes", status_code=303)
+                return RedirectResponse(f"/settings?message={quote(str(e))}#{back}", status_code=303)
+            recipes_follow()  # recipe files and the Recipes Doc follow the merged box
         msg = f"Merged. {n} post{'' if n == 1 else 's'} moved. Undo it on Recent changes."
-        return RedirectResponse(f"/settings?message={quote(msg)}#same-boxes", status_code=303)
+        return RedirectResponse(f"/settings?message={quote(msg)}#{back}", status_code=303)
 
     @app.post("/boxes/not-same")
     def boxes_not_same(a: int = Form(...), b: int = Form(...)):
@@ -217,6 +240,32 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
         with lock:
             BM.not_same(conn, a, b)
         return RedirectResponse("/settings#same-boxes", status_code=303)
+
+    def theme_boxes() -> list[dict]:
+        from . import box_themes as BT
+        with lock:
+            return BT.find(conn)
+
+    @app.post("/boxes/move-inside")
+    def boxes_move_inside(box: int = Form(...), into: int = Form(...)):
+        from . import box_themes as BT
+        with lock:
+            try:
+                BT.move_inside(conn, box, into)
+            except ValueError as e:
+                return RedirectResponse(f"/settings?message={quote(str(e))}#theme-boxes", status_code=303)
+            recipes_follow()
+            moved = D.get_collection(conn, box)["name"]
+            into_name = D.get_collection(conn, into)["name"]
+        msg = f"Moved {moved} inside {into_name}. To move it back, use the box page."
+        return RedirectResponse(f"/settings?message={quote(msg)}#theme-boxes", status_code=303)
+
+    @app.post("/boxes/keep-apart")
+    def boxes_keep_apart(a: int = Form(...), b: int = Form(...)):
+        from . import box_merge as BM
+        with lock:
+            BM.not_same(conn, a, b)
+        return RedirectResponse("/settings#theme-boxes", status_code=303)
 
     @app.post("/catch-up/stop")
     def catch_up_stop():
@@ -251,6 +300,7 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
         return True
 
     def run_status() -> dict:
+        from . import settings as ST
         from .status import hours_left
         st = runner.status()
         with lock:
@@ -261,6 +311,19 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
             st["progress"] = progress(conn)
             order, first = PL.read_order(conn)
         st["order"], st["inbox_first"], st["orders"] = order, first, PL.READ_ORDERS
+        st["login_on"] = ST.login_on(config.data_dir())
+        if not st["login_on"]:
+            from . import catch_up as CU
+            with lock:
+                st["captions_left"] = len(PL.caption_queue(conn))
+                each = CU.cost_per_request(conn, ST.load(config.data_dir()))
+                st["need_instagram"] = len(PL.needs_instagram(conn))
+                from . import public_read as PB
+                st["public_left"] = len(PB.queue(conn))
+                st["public_cost"], st["public_time"] = st["public_left"] * each, PB.time_text(st["public_left"])
+                st["no_captions_here"] = conn.execute("SELECT 1 FROM export_meta WHERE caption != '' LIMIT 1"
+                                                      ).fetchone() is None
+                st["captions_cost"] = st["captions_left"] * each
         return st
 
     sched_cache = {"at": 0.0, "value": None}
@@ -280,6 +343,18 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
         return ""
 
     templates.env.globals["thumb"] = thumb_url
+
+    def heading(post) -> str:
+        """What the post is about (the bar, the film, the lamp), from its card; "" when the card doesn't say."""
+        try:
+            f = json.loads(post["card_fields"] or "{}")
+            return next((str(f[k]).strip() for k in HEADING_FIELDS if str(f.get(k) or "").strip()), "")
+        except (KeyError, IndexError, ValueError, AttributeError):  # a list made without card fields
+            return ""
+
+    templates.env.globals["heading"] = heading
+    from .split import THING_KINDS
+    templates.env.globals["thing_kinds"] = THING_KINDS
     templates.env.filters["swatches"] = lambda v: [c for c in (x.strip() for x in str(v or "").split(","))
                                                    if re.fullmatch(r"#[0-9a-fA-F]{6}", c)]
 
@@ -339,12 +414,30 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
         ref = request.headers.get("referer") or ""
         return ref if urlsplit(ref).hostname in LOCAL_HOSTS else fallback
 
+    def counts() -> dict:
+        """The numbers in the top bar and the side list, after a press that didn't reload the page."""
+        from . import checks as CK
+        with lock:
+            return {"inbox": D.inbox_count(conn), "look": CK.open_total(conn) + conn.execute(
+                "SELECT COUNT(*) FROM name_merges WHERE status = 'open'").fetchone()[0],
+                "boxes": {b["id"]: b["count"] for b in D.flat_boxes(conn)}}
+
+    def done(request: Request, url: str, text: str = "", undo: list | None = None, **more):
+        """The answer to a press. The pages ask for JSON and change in place, with `text` and an Undo in the bar at
+        the bottom; without their script the browser goes to `url`. undo: [[address, {field: value}], ...]."""
+        if "application/json" in request.headers.get("accept", ""):
+            return JSONResponse({"text": text, "undo": undo or [], "counts": counts(), **more})
+        return RedirectResponse(url, status_code=303)
+
+    def undo_batch(batch: int | None) -> list:
+        return [[f"/changes/{batch}/undo", {}]] if batch else []
+
     def recheck(pid: int) -> None:
         from . import checks as CK
         CK.run_checks(conn, pid)
 
     @app.get("/needs-a-look", response_class=HTMLResponse)
-    def needs_a_look(request: Request, show: str = ""):
+    def needs_a_look(request: Request, show: str = "", message: str = ""):
         from . import checks as CK
         with lock:
             groups = CK.groups(conn)
@@ -355,8 +448,32 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
             first_counts = json.loads(first["value"]) if first else None
         except ValueError:
             first_counts = None
+        from . import settings as ST
+        from . import split as SP
+        with lock:
+            split_boxes = SP.box_choices(conn)
+            scan = {"status": SP.status(conn), "captions": len(SP.scan_queue(conn, "captions")),
+                    "reels": len(SP.scan_queue(conn, "reels")), "unheard": SP.never_heard(conn)}
+        prices = ST.load(config.data_dir())
+        scan["cost"] = {h: SP.cost_each(prices, h) * scan[h] for h in SP.SCANS}
         return page(request, "needs_a_look.html", title="Needs a look", groups=groups, show=show, names=names,
-                    first_counts=first_counts, kinds=CK.KINDS, running=first is None)
+                    first_counts=first_counts, kinds=CK.KINDS, running=first is None, scan=scan,
+                    split_boxes=split_boxes,
+                    message=message[:500])
+
+    @app.post("/needs-a-look/scan/{how}")
+    def several_scan(how: str):
+        from . import split as SP
+        if how not in SP.SCANS:
+            raise HTTPException(404, "No such scan")
+        with lock:
+            st = SP.status(conn)
+            if st and st.get("running"):
+                raise HTTPException(409, "A scan is already running.")
+            ids = SP.scan_queue(conn, how)
+        if ids:
+            SP.start_scan(conn, ids, how=how, lock=lock)
+        return RedirectResponse("/needs-a-look#several", status_code=303)
 
     def flag_or_404(flag_id: int) -> dict:
         from . import checks as CK
@@ -364,6 +481,84 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
         if f is None:
             raise HTTPException(404, "No such doubt")
         return f
+
+    def split_rows(form) -> list[dict]:
+        """The Split panel's rows: [{idx, name, kind, city, box}] (idx 0 = a thing you added, box 0 = best box)."""
+        rows = []
+        for key in form.keys():
+            if not key.startswith("name_"):
+                continue
+            tag = key[5:]
+            row = {"name": form.get(key) or "", "kind": form.get(f"kind_{tag}") or "",
+                   "city": form.get(f"city_{tag}") or "", "box": form.get(f"box_{tag}") or "0"}
+            try:
+                row["idx"] = int(tag) if tag.isdigit() else 0
+                row["box"] = int(row["box"])
+            except ValueError:
+                raise HTTPException(400, "Pick a box from the list.")
+            rows.append(row)
+        return rows
+
+    def do_split(flag_id: int, rows: list[dict]) -> str:
+        """Your changes first, then the places' pins (OpenStreetMap, outside the lock), then each thing filed."""
+        from . import checks as CK
+        from . import geocode
+        from . import split as SP
+        with lock:
+            f = flag_or_404(flag_id)
+            pid = f["post_id"]
+            try:
+                before = {t["idx"] for t in SP.for_post(conn, pid)}
+                rows = SP.kinds_from_boxes(conn, pid, rows)
+                SP.edit(conn, pid, rows)
+                added = [t["idx"] for t in SP.for_post(conn, pid) if t["idx"] not in before]
+                new_rows = [r for r in rows if not r["idx"] and r["name"].strip()]
+                chosen = {r["idx"]: r["box"] for r in rows if r["idx"] and r["box"] > 0}
+                chosen.update({i: r["box"] for i, r in zip(added, new_rows) if r["box"] > 0})
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+            things = [t for t in SP.to_split(conn, pid) if t["idx"] not in chosen]
+        found = SP.pins(things, geocode.geocode, conn)
+        with lock:
+            try:
+                res = CK.split(conn, flag_id, found, chosen)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+        msg = f"Split into {res['filed']}: " + ", ".join(res["boxes"]) + "."
+        if res["missing"]:
+            msg += " No box yet for " + ", ".join(res["missing"]) + "."
+        return msg + " Undo it under Changes."
+
+    @app.post("/flags/{flag_id}/split")
+    async def split_post(request: Request, flag_id: int):
+        from starlette.concurrency import run_in_threadpool
+        rows = split_rows(await request.form())
+        msg = await run_in_threadpool(do_split, flag_id, rows)
+        return RedirectResponse("/needs-a-look?" + urlencode({"message": msg}), status_code=303)
+
+    @app.post("/posts/{pid}/several")
+    def post_several(request: Request, pid: int):
+        """You say this post mentions several things: Claude lists them from what is saved about it (about $0.001,
+        no Instagram), and the Split panel opens on Needs a look, where you can add any it missed."""
+        from . import checks as CK
+        from . import split as SP
+        with lock:
+            if D.get_post(conn, pid) is None:
+                raise HTTPException(404, "No such post")
+            try:
+                SP.say_several(conn, pid)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+        try:
+            new = SP.look(conn, pid, lock=lock)
+            msg = (f"Found {len(new)}: " + ", ".join(t["name"] for t in new) + ". Check them below, then Split."
+                   if new else "Claude found nothing more in what is saved. Add them below, then Split.")
+        except Exception as e:  # noqa: BLE001 - no key, no credit, offline: you can still type them
+            msg = f"Claude couldn't look ({e}). Add them below, then Split."
+        with lock:
+            CK.run_checks(conn, pid)
+        return RedirectResponse("/needs-a-look?" + urlencode({"message": msg, "show": "several_things"}) + "#several_things",
+                                status_code=303)
 
     @app.post("/flags/{flag_id}/{answer}")
     def flag_answer(request: Request, flag_id: int, answer: str, value: str = Form(""), target_id: int = Form(0)):
@@ -389,7 +584,7 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
                     raise HTTPException(400, "Unknown answer")
             except ValueError as e:
                 raise HTTPException(400, str(e))
-        return RedirectResponse(back(request, "/needs-a-look"), status_code=303)
+        return done(request, back(request, "/needs-a-look"), "Answered.")
 
     @app.post("/tidy/{mid}/use")
     def tidy_use(mid: int, value: str = Form(...)):
@@ -431,7 +626,7 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
             if D.get_post(conn, pid) is None:
                 raise HTTPException(404, "No such post")
             CK.unhide(conn, pid, collection_id)
-        return RedirectResponse(f"/posts/{pid}", status_code=303)
+        return done(request, f"/posts/{pid}", "Put back.")
 
     @app.get("/", response_class=HTMLResponse)
     def home(request: Request):
@@ -455,6 +650,9 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
             c.update(alone=c["id"] in alone, alone_above=c["id"] in alone_any and c["id"] not in alone,
                      hidden=c["id"] in hid_self, hidden_above=c["id"] in hid and c["id"] not in hid_self,
                      on_phone=c["id"] not in off_phone)
+        with lock:  # a sub-box with no type of its own simply holds what the box above it holds: no picker
+            for c in cols:
+                c["type_from_above"] = D.effective_type(conn, c["id"]) if c["depth"] and c["type"] == "none" else ""
         from . import rediscover as RD
         with lock:
             week = RD.digest_text(RD.digest(conn))
@@ -473,9 +671,11 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
             credits = _credits(conn, config.data_dir())
         return page(request, "settings.html", status=status, title="Settings", sync=sync_status(),
                     schedule_on=schedule_on(), settings=ST.load(config.data_dir()), credits=credits,
+                    login_on=ST.login_on(config.data_dir()),
                     backups=[b.name for b in B.list_backups(config.data_dir())],
                     backups_dir=str(B.backups_dir(config.data_dir())), update_state=updating["message"],
-                    recipes=recipes_info(), catch_up=catch_up_info(), same_boxes=same_boxes(), **extra)
+                    recipes=recipes_info(), catch_up=catch_up_info(), same_boxes=same_boxes(),
+                    theme_boxes=theme_boxes(), **extra)
 
     def recipes_info() -> dict:
         from . import recipes as RC
@@ -491,7 +691,8 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
     def settings_save(request: Request, backup_dir: str = Form(""), price_input: str = Form(""),
                       price_output: str = Form(""), price_search: str = Form(""), tmdb_api_key: str = Form(""),
                       tmdb_region: str = Form("IT"), recipes_dir: str = Form(""),
-                      igdb_client_id: str = Form(""), igdb_client_secret: str = Form("")):
+                      igdb_client_id: str = Form(""), igdb_client_secret: str = Form(""),
+                      auto_publish_hours: str = Form("")):
         from . import settings as ST
         region = tmdb_region.strip().upper()
         if not re.fullmatch(r"[A-Z]{2}", region):
@@ -507,12 +708,34 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
             if f < 0:
                 return settings_page(request, status=400, error="Prices can't be negative.")
             changes[k] = f
+        if auto_publish_hours.strip():
+            try:
+                h = float(auto_publish_hours.replace(",", ".").strip())
+            except ValueError:
+                return settings_page(request, status=400, error=f"{auto_publish_hours!r} is not a number of hours.")
+            if h < 0:
+                return settings_page(request, status=400, error="Hours can't be negative. Use 0 to turn it off.")
+            changes["auto_publish_hours"] = h
         moved = changes["recipes_dir"] != str(ST.load(config.data_dir()).get("recipes_dir") or "")
         ST.save(config.data_dir(), **changes)
         if moved:
             with lock:
                 recipes_follow()  # write every recipe into the new folder
         return RedirectResponse("/settings?message=Saved.", status_code=303)
+
+    @app.post("/settings/recipes/doc", response_class=HTMLResponse)
+    def settings_recipes_doc(request: Request):
+        """Write every recipe the library has into its file and the Recipes Doc, now (free)."""
+        from . import recipes_doc as RD
+        with lock:
+            done = RD.write_all(conn, config.data_dir())
+        n = done["written"]
+        msg = f"{n} recipe{'' if n == 1 else 's'} written as files."
+        if done["doc"] is not None:
+            msg += f" The Recipes Doc now holds {done['doc']} recipes (yours included)."
+        elif done["error"]:
+            msg += f" The Doc was not updated: {done['error']}"
+        return RedirectResponse(f"/settings?message={quote(msg[:300])}#recipes", status_code=303)
 
     @app.post("/settings/backup", response_class=HTMLResponse)
     def settings_backup(request: Request):
@@ -559,6 +782,37 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
         updating["thread"].start()
         return RedirectResponse("/settings#update", status_code=303)
 
+    @app.get("/api/whoami")
+    def whoami():
+        """Lets a newer `py -m sorter` see that this is the sorter, and which code it runs."""
+        return me
+
+    closing = {"thread": None}
+
+    @app.post("/api/quit")
+    def quit_for_newer(request: Request):
+        """A newer `py -m sorter` asks this copy to close. Only from a program on this computer: a web page in a
+        browser cannot send the custom header (the browser would have to ask first, and this app never says yes)."""
+        if request.headers.get(INST.QUIT_HEADER) != "1":
+            raise HTTPException(403, "Only the sorter itself can ask this.")
+        busy = bool(runner.status().get("running")) or publishing.locked()
+        t = closing["thread"]
+        if not (t and t.is_alive()):
+            def go():
+                from .log import LOG
+                LOG.info("closing: a newer sorter asked this one (process %s) to close", os.getpid())
+                if runner.status().get("running"):
+                    runner.stop(keep_wanted=True)  # reading carries on in the new sorter
+                    runner.wait((INST.CLOSE_WAIT_S - 60) / 2)
+                if publishing.acquire(timeout=(INST.CLOSE_WAIT_S - 60) / 2):  # never cut an upload to the phone short
+                    publishing.release()
+                import time as _t
+                _t.sleep(1)  # let the answer reach the new sorter first
+                os._exit(0)
+            closing["thread"] = threading.Thread(target=go, name="close-for-newer", daemon=True)
+            closing["thread"].start()
+        return {"closing": True, "busy": busy, "pid": os.getpid()}
+
     @app.get("/gone", response_class=HTMLResponse)
     def gone_page(request: Request):
         with lock:
@@ -566,6 +820,36 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
                                     LEFT JOIN cards c ON c.post_id = p.id WHERE p.gone = 1
                                     AND p.id NOT IN (SELECT post_id FROM merges) ORDER BY p.saved_at DESC""").fetchall()
         return page(request, "list.html", title="No longer on Instagram", posts=posts)
+
+    @app.get("/boxes.json")
+    def boxes_json():
+        """The list behind "Move to…"."""
+        from . import bulk as BK
+        with lock:
+            return BK.pick_list(conn)
+
+    def doing_now() -> str:
+        """What the sorter is doing right now, in a few words, or ""."""
+        from . import split as SP
+        st = runner.status()
+        if st.get("running"):
+            return f"Reading posts: {st.get('done', 0):,} done"
+        if catching["thread"] and catching["thread"].is_alive():
+            return f"Catching up: {catching['done']:,} of {catching['total']:,}"
+        if syncing["thread"] and syncing["thread"].is_alive():
+            return "Checking Instagram for new saves"
+        with lock:
+            scan = SP.status(conn)
+        if scan and scan.get("running"):
+            return f"Scanning {'captions' if scan.get('how') == 'captions' else 'reels'}: " \
+                   f"{scan.get('done', 0):,} of {scan.get('total', 0):,}"
+        return ""
+
+    templates.env.globals["doing_now"] = doing_now
+
+    @app.get("/busy")
+    def busy_now():
+        return {"text": doing_now()}
 
     @app.get("/understand/status")
     def understand_status():
@@ -591,6 +875,35 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
     def understand_all():
         runner.start()
         return RedirectResponse("/", status_code=303)
+
+    @app.post("/understand/public")
+    def understand_public(retry: str = Form("")):
+        """Open the posts captions couldn't settle, without any Instagram login."""
+        runner.start(retry_failed=retry == "1", public=True)
+        return RedirectResponse("/", status_code=303)
+
+    @app.get("/needs-instagram", response_class=HTMLResponse)
+    def needs_instagram_page(request: Request, why: str = ""):
+        """Posts the captions couldn't settle, by what is missing. A list only: nothing is asked of Instagram."""
+        with lock:
+            found = PL.needs_instagram(conn)
+            counts = [(k, label, sum(k in w for _, w in found)) for k, label in PL.INSTAGRAM_REASONS.items()]
+            ids = [p for p, w in found if not why or why in w]
+            posts = rows_for(ids[:200])
+            waiting = len(PL.caption_queue(conn))
+        return page(request, "needs_instagram.html", title="Posts that still need Instagram", total=len(found),
+                    counts=counts, why=why, matching=len(ids), posts=posts, waiting=waiting)
+
+    @app.post("/settings/instagram")
+    def settings_instagram(state: str = Form(...)):
+        from . import settings as ST
+        on = state == "on"
+        ST.save(config.data_dir(), instagram_login=on)
+        if not on and runner.status().get("running"):
+            runner.stop()
+        msg = "Instagram login is on. Understand all now also opens posts on Instagram." if on else \
+            "Instagram login is off. The sorter doesn't use it."
+        return RedirectResponse(f"/settings?message={quote(msg)}#instagram", status_code=303)
 
     @app.post("/understand/order")
     async def understand_order(request: Request):
@@ -632,7 +945,8 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
             from . import sorting as SO
             sort_size = SO.get_size(conn)
             boxes = [b for b in D.flat_boxes(conn) if b["id"] not in D.left_alone_boxes(conn)]
-        return page(request, "inbox.html", title="To sort", groups=groups, auto_total=auto_total, boxes=boxes,
+        return page(request, "inbox.html", title="To sort", groups=groups,
+                    group_ids={g["key"]: g["ids"] for g in groups}, auto_total=auto_total, boxes=boxes,
                     wins=wins, hard_total=hard_total, sort_size=sort_size, read_total=read_total,
                     auto_rows=auto_rows, auto_last=auto_last, auto_on=BK.auto_on(config.data_dir()),
                     total=sum(g["count"] for g in groups))
@@ -707,21 +1021,30 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
         return RedirectResponse(back_to if back_to.startswith("/") and not back_to.startswith("//") else "/inbox",
                                 status_code=303)
 
-    @app.get("/sort", response_class=HTMLResponse)
-    def sort_page(request: Request, key: str = "", f: int = 0, i: int = 0, l: int = 0, u: str = "",
-                  size: str = ""):
+    def sort_view(request: Request, key="", f=0, i=0, l=0, u="", size="", exclude=frozenset()):
         from . import sorting as SO
         with lock:
             if size:
                 SO.set_size(conn, size)
-            p = SO.page(conn, key)
+            p = SO.page(conn, key, exclude=exclude)
             n_size = SO.get_size(conn)
-            n_skipped = 0 if p else len(SO.skipped(conn, "box"))
+            n_skipped = 0 if p else len([x for x in SO.skipped(conn, "box") if x not in exclude])
             posts = rows_for(p["ids"]) if p else []
             box = D.get_collection(conn, p["group"]["box_id"]) if p else None
         return page(request, "sort_page.html", title="Sort", p=p, posts=posts, box=box, u=re.sub(r"[^0-9,]", "", u),
                     size=n_size, skipped=n_skipped,
                     f=max(0, f), i=max(0, i), l=max(0, l))
+
+    @app.get("/sort", response_class=HTMLResponse)
+    def sort_page(request: Request, key: str = "", f: int = 0, i: int = 0, l: int = 0, u: str = "",
+                  size: str = ""):
+        return sort_view(request, key, f, i, l, u, size)
+
+    @app.post("/sort/next", response_class=HTMLResponse)
+    def sort_next(request: Request, key: str = Body(""), size: str = Body(""), end: int = Body(0),
+                  exclude: list[int] = Body([])):
+        """The Sort page after a press that is only queued: the next posts, without the queued ones. Files nothing."""
+        return sort_end(request) if end else sort_view(request, key, size=size, exclude=frozenset(exclude))
 
     @app.post("/sort/file")
     async def sort_file(request: Request):
@@ -812,6 +1135,16 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
     @app.get("/sort/hard", response_class=HTMLResponse)
     def sort_hard(request: Request, n: int = 0, f: int = 0, i: int = 0, s: int = 0, pid: int = 0, u: str = "",
                   size: str = "", all: int = 0):
+        return card_view(request, n, f, i, s, pid, u, size, all)
+
+    @app.post("/sort/hard/next", response_class=HTMLResponse)
+    def sort_hard_next(request: Request, n: int = Body(0), pid: int = Body(0), size: str = Body(""),
+                       all: int = Body(0), end: int = Body(0), exclude: list[int] = Body([])):
+        """The next card after a press that is only queued. Files nothing."""
+        from .sorting import MAX_SIZE as SO_MAX
+        return card_view(request, SO_MAX if end else n, pid=pid, size=size, all=all, exclude=frozenset(exclude))
+
+    def card_view(request: Request, n=0, f=0, i=0, s=0, pid=0, u="", size="", all=0, exclude=frozenset()):
         """One card at a time: the hard ones (no existing box named), or with all=1 every read post in To sort."""
         what = "all" if all else "hard"
         from . import sorting as SO
@@ -820,13 +1153,13 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
             if size:
                 SO.set_size(conn, size)
             n_size = SO.get_size(conn)
-            queue = SO.hard_queue(conn, what)
+            queue = [x for x in SO.hard_queue(conn, what) if x not in exclude]
             if pid and pid in queue:
                 current = pid
             else:
                 current = queue[0] if queue else None
             done = n >= n_size or current is None
-            n_skipped = len(SO.skipped(conn, what)) if done else 0
+            n_skipped = len([x for x in SO.skipped(conn, what) if x not in exclude]) if done else 0
             p = None if done else rows_for([current])[0]
             ch = SO.choices(conn, current) if p else {"yes": None, "chips": []}
             boxes = SO.target_boxes(conn) if p else []
@@ -895,7 +1228,8 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
 
     def form_ids(form) -> list[int]:
         try:
-            return sorted({int(x) for x in form.getlist("ids")})
+            # "idlist" is one field, "1,2,3": a form can't hold more than 1,000 separate ones
+            return sorted({int(x) for x in [*form.getlist("ids"), *str(form.get("idlist") or "").split(",")] if x})
         except ValueError:
             raise HTTPException(400, "Bad post id")
 
@@ -917,6 +1251,48 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
             except ValueError as e:
                 raise HTTPException(400, str(e))
         return RedirectResponse(form.get("back") or "/inbox", status_code=303)
+
+    @app.post("/bulk/apply")
+    def bulk_apply(items: list[dict] = Body(..., embed=True)):
+        """Apply on the To sort pages and Needs a look: everything queued there, in one go. JSON, because the post
+        ids of a few big groups pass the 1 MB limit of a form."""
+        from . import checks as CK
+        from . import sorting as SO
+        out = {"done": [], "problems": []}
+
+        def newest() -> int:
+            return conn.execute("SELECT COALESCE(MAX(id), 0) FROM batches").fetchone()[0]
+
+        def run(some: list[dict]) -> None:
+            with lock:
+                res = SO.apply_queue(conn, some)
+            out["done"] += res["done"]
+            out["problems"] += res["problems"]
+
+        with lock:
+            before = newest()
+        waiting: list[dict] = []
+        for x in items:
+            if x.get("do") != "split":
+                waiting.append(x)
+                continue
+            run(waiting)  # a split looks places up on the map, so it runs on its own, outside the lock
+            waiting = []
+            try:
+                with lock:
+                    CK.check_still_asked(conn, int(x["flag_id"]), str(x["sig"]))
+                out["done"].append(do_split(int(x["flag_id"]), split_rows(x["form"])).removesuffix(" Undo it under Changes.")
+                                   .removesuffix("."))
+            except HTTPException as e:
+                out["problems"].append(f"{x.get('label') or 'A split'}: {e.detail}")
+            except (KeyError, ValueError, TypeError, AttributeError) as e:
+                out["problems"].append(f"{x.get('label') or 'A split'}: {e}")
+        run(waiting)
+        with lock:
+            if any(x.get("do") == "undo_run" for x in items):
+                recipes_follow()
+            out["undo"] = newest() > before  # answers on Needs a look have no line on Recent changes
+        return out
 
     @app.post("/bulk/new")
     async def bulk_new(request: Request):
@@ -960,7 +1336,8 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
 
     @app.post("/bulk/selected")
     async def bulk_selected(request: Request):
-        """The tick boxes on a box page: move, tag or take out."""
+        """Move, add, tag or take out: the "Move to…" picker and the tick boxes on a box page, a post and search.
+        here is the box the posts are moved or taken out of; 0 on search, where posts are added to a box."""
         from . import bulk as BK
         form = await request.form()
         ids = form_ids(form)
@@ -972,21 +1349,32 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
         except ValueError:
             raise HTTPException(400, "Bad box")
         action = form.get("action")
+        if action in ("move", "add") and not target:
+            raise HTTPException(400, "Pick the box to move to.")
         with lock:
-            box_or_404(here)
+            if here or action in ("move", "out"):
+                box_or_404(here)
+            gone: list[int] = []
             try:
-                if action == "move":
+                if action in ("move", "add"):
                     box_or_404(target)
-                    BK.move_posts(conn, ids, here, target)
+                    batch = BK.move_posts(conn, ids, here, target) if action == "move" else \
+                        BK.add_posts(conn, ids, target)
                 elif action == "tag":
-                    BK.tag_posts(conn, ids, str(form.get("tag") or ""))
+                    batch = BK.tag_posts(conn, ids, str(form.get("tag") or ""))
                 elif action == "out":
-                    BK.take_out_posts(conn, ids, here)
+                    batch = BK.take_out_posts(conn, ids, here)
                 else:
                     raise HTTPException(400, "Unknown action")
             except ValueError as e:
                 raise HTTPException(400, str(e))
-        return RedirectResponse(f"/collections/{here}", status_code=303)
+            text = conn.execute("SELECT label FROM batches WHERE id = ?", (batch,)).fetchone()[0] + "." if batch \
+                else "Nothing changed: " + ("already in that box." if action in ("move", "add") else
+                                            "they have that tag." if action == "tag" else "not in this box.")
+            if here:
+                still = {p["id"] for p in D.posts_in_boxes(conn, D.descendant_ids(conn, here))}
+                gone = [i for i in ids if i not in still]
+        return done(request, f"/collections/{here}" if here else back(request), text, undo_batch(batch), gone=gone)
 
     @app.post("/bulk/auto")
     def bulk_auto(on: str = Form("")):
@@ -1013,10 +1401,13 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
         from . import bulk as BK
         with lock:
             try:
-                BK.undo(conn, batch_id)
+                # Undo in the bar takes back a press made a moment ago: no backup of the whole library for that
+                small = "application/json" in request.headers.get("accept", "") and BK.is_small(conn, batch_id)
+                BK.undo(conn, batch_id, backup=not small)
             except ValueError as e:
                 raise HTTPException(400, str(e))
-        return RedirectResponse(back(request, "/changes"), status_code=303)
+            recipes_follow()  # an undone merge or filing: recipe files follow
+        return done(request, back(request, "/changes"), "Undone.")
 
     @app.post("/changes/undo-last")
     def change_undo_last(request: Request):
@@ -1069,12 +1460,19 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
                     status_of[p_["id"]] = (json.loads(p_["card_fields"] or "{}") or {}).get("status") or ""
                 except (ValueError, IndexError, KeyError):
                     status_of[p_["id"]] = ""
+        from . import split as SP
+        with lock:  # a split post shows which of its things are in this box
+            things = SP.in_box(conn, D.descendant_ids(conn, cid), [p_["id"] for p_ in posts])
         products = {}
         if kind in ("shopping",):
             from . import products as PR
             with lock:
                 products = PR.for_posts(conn, [p_["id"] for p_ in posts])
-        return page(request, "list.html", title=c["name"], collection=c, crumbs=crumbs, kind=kind, products=products, buy_statuses=BUY_STATUSES, row_statuses=row_statuses, status_of=status_of, about=about, about_above=about_above, still=still, still_n=still_n,
+        from . import bulk as BK
+        with lock:  # posts here only through a Leave alone or hidden box inside: no Move, no tick
+            private = cid in BK.private_boxes(conn)  # its own page keeps the plain tick boxes and list, no more
+            off_limits = set() if private else BK.only_private(conn, [p_["id"] for p_ in posts])
+        return page(request, "list.html", off_limits=off_limits, private=private, title=c["name"], collection=c, crumbs=crumbs, kind=kind, products=products, things=things, buy_statuses=BUY_STATUSES, row_statuses=row_statuses, status_of=status_of, about=about, about_above=about_above, still=still, still_n=still_n,
                     tdef=tdef, posts=posts, groups=groups, kids=kids, group=group, value=value, on_phone=on_phone,
                     hidden_above=hidden_above, alone=alone, alone_self=alone_self, move_targets=targets,
                     file_targets=file_targets,
@@ -1218,29 +1616,26 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
     @app.get("/collections/{cid}/export.kml")
     def export_kml(cid: int, city: str = ""):
         from . import kml as K
+        from . import split as SP
         with lock:
             c = box_or_404(cid)
-            alone = D.left_alone_posts(conn)
-            marks, skipped = [], 0
-            for p in D.posts_in_boxes(conn, D.descendant_ids(conn, cid)):
-                if p["id"] in alone:
-                    continue
-                card = get_card(conn, p["id"])
-                f = card["fields"]
-                if city and " ".join(str(f.get("city") or "").casefold().split()) != " ".join(city.casefold().split()):
-                    continue
-                m = K.placemark(f.get("name") or card["summary"][:60] or p["author"], f.get("lat"), f.get("lon"),
-                                K.describe(f, card["notes"], p["url"]))
-                if m:
-                    marks.append(m)
-                else:
-                    skipped += 1
+            if cid in SP.off_boxes(conn):  # Leave alone and hidden boxes are never exported
+                raise HTTPException(404, "This box is left alone, so it is not exported")
+            pins, skipped = K.box_pins(conn, cid, city)
         title = c["name"] + (f" – {city}" if city else "")
-        name = title
-        ascii_name = "".join(ch for ch in name if ch.isascii() and (ch.isalnum() or ch in " -_")).strip() or "places"
-        disp = f'attachment; filename="{ascii_name}.kml"; filename*=UTF-8\'\'{quote(name)}.kml'
-        return Response(K.document(title, marks).encode("utf-8"), media_type="application/vnd.google-earth.kml+xml",
-                        headers={"Content-Disposition": disp, "X-Places-Without-Pin": str(skipped)})
+        files = K.files_for(title, pins)
+        ascii_name = "".join(ch for ch in title if ch.isascii() and (ch.isalnum() or ch in " -_")).strip() or "places"
+        headers = {"X-Places-Without-Pin": str(skipped), "X-Pins": str(len(pins))}
+        if len(files) == 1:
+            headers["Content-Disposition"] = f'attachment; filename="{ascii_name}.kml"; filename*=UTF-8\'\'{quote(title)}.kml'
+            return Response(files[0].encode("utf-8"), media_type="application/vnd.google-earth.kml+xml", headers=headers)
+        import zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:  # My Maps takes 2,000 pins per file: one file per layer
+            for i, doc in enumerate(files, 1):
+                z.writestr(f"{ascii_name} part {i} of {len(files)}.kml", doc.encode("utf-8"))
+        headers["Content-Disposition"] = f'attachment; filename="{ascii_name}.zip"; filename*=UTF-8\'\'{quote(title)}.zip'
+        return Response(buf.getvalue(), media_type="application/zip", headers=headers)
 
     @app.get("/collections/{cid}/places.json")
     def places_json(cid: int):
@@ -1255,6 +1650,10 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
                 out.append({"id": p["id"], "name": f.get("name") or p["author"], "lat": lat, "lon": lon,
                             "city": f.get("city", ""), "summary": p["summary"], "author": p["author"],
                             "url": p["url"]})
+            from . import split as SP
+            for t in SP.map_pins(conn, D.descendant_ids(conn, cid)):  # each place of a split post: its own pin
+                out.append({"id": t["post_id"], "name": t["name"], "lat": t["lat"], "lon": t["lon"],
+                            "city": t["city"], "summary": t["summary"], "author": t["author"], "url": t["url"]})
         return JSONResponse(out)
 
     @app.get("/collections/{cid}/map", response_class=HTMLResponse)
@@ -1275,7 +1674,7 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
             card = get_card(conn, pid)
             kinds = post_types(pid)
             boxes = D.boxes_for_post(conn, pid)
-            alone_boxes = D.left_alone_boxes(conn)
+            alone_boxes = D.left_alone_boxes(conn) | D.hidden_boxes(conn)
             all_boxes = [b for b in D.flat_boxes(conn) if b["id"] not in alone_boxes]
             analysis = conn.execute("SELECT * FROM analysis WHERE post_id = ?", (pid,)).fetchone()
             events = conn.execute("SELECT * FROM events WHERE post_id = ? ORDER BY start_date", (pid,)).fetchall()
@@ -1322,12 +1721,17 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
                 if st_word not in post_statuses:
                     post_statuses.append(st_word)
         from . import products as PR
+        from . import split as SP
         with lock:
             products = PR.for_post(conn, pid)
-        return page(request, "post.html", post=p, card=card, kinds=kinds, sections=sections, products=products,
+            paths = {b["id"]: b["path"] for b in D.flat_boxes(conn, include_hidden=True)}
+            things = [dict(t, path=paths.get(t["box_id"], "")) for t in SP.for_post(conn, pid)]
+            split_boxes = SP.box_choices(conn)
+        return page(request, "post.html", post=p, card=card, about=heading({"card_fields": json.dumps(card["fields"])}), kinds=kinds, sections=sections, products=products,
+                    things=things, split_boxes=split_boxes,
                     buy_statuses=BUY_STATUSES,
                     post_statuses=post_statuses, message=message[:200], let_go=let_go, saved_times=saved_times,
-                    boxes=boxes, all_boxes=all_boxes, title=p["author"], analysis=analysis, events=events,
+                    boxes=boxes, all_boxes=all_boxes, alone_boxes=alone_boxes, title=p["author"], analysis=analysis, events=events,
                     into=into_post, matches=matches, fits=fits, merged_here=merged_here, check=check,
                     check_label=PC.LABELS.get(check["status"], "") if check else "",
                     gmaps=PC.maps_link(card["fields"]), flags=flags, hidden_from=hidden,
@@ -1387,20 +1791,22 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
         return rest[0] if rest else None
 
     @app.post("/posts/{pid}/unmerge")
-    def post_unmerge(pid: int):
+    def post_unmerge(request: Request, pid: int):
         with lock:
             if D.get_post(conn, pid) is None:
                 raise HTTPException(404, "No such post")
             dupes.unmerge(conn, pid)
-        return RedirectResponse(f"/posts/{pid}", status_code=303)
+        return done(request, f"/posts/{pid}", "Merge undone.")
 
     @app.get("/duplicates", response_class=HTMLResponse)
-    def duplicates_page(request: Request):
+    def duplicates_page(request: Request, skip: int = 0):
         with lock:
+            found = dupes.find_duplicates(conn)
+            skip = max(0, skip) if skip < len(found) else 0
             groups = [{"reason": g["reason"], "posts": [D.get_post(conn, i) for i in g["ids"]],
                        "summaries": {i: get_card(conn, i)["summary"] for i in g["ids"]}}
-                      for g in dupes.find_duplicates(conn)]
-        return page(request, "duplicates.html", title="Duplicates", groups=groups)
+                      for g in found[skip:skip + DUPLICATES_SHOWN]]
+        return page(request, "duplicates.html", title="Duplicates", groups=groups, total=len(found), skip=skip)
 
     def _ids(form) -> list[int]:
         try:
@@ -1425,16 +1831,24 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
                     dupes.merge(conn, keep=keep, other=o)
             except ValueError as e:
                 raise HTTPException(400, str(e))
-        return RedirectResponse(back(request, "/duplicates"), status_code=303)
+        return done(request, back(request, "/duplicates"), f"Merged {len(ids)} posts into one.",
+                    [[f"/posts/{o}/unmerge", {}] for o in others])
 
     @app.post("/duplicates/dismiss")
     async def duplicates_dismiss(request: Request):
         ids = _ids(await request.form())
         with lock:
-            for i, a in enumerate(ids):
-                for b in ids[i + 1:]:
-                    dupes.dismiss(conn, a, b)
-        return RedirectResponse(back(request, "/duplicates"), status_code=303)
+            pairs = [f"{a}-{b}" for i, a in enumerate(ids) for b in ids[i + 1:] if dupes.dismiss(conn, a, b)]
+        return done(request, back(request, "/duplicates"), "Marked as not the same.",
+                    [["/duplicates/undismiss", {"pairs": ",".join(pairs)}]] if pairs else [])
+
+    @app.post("/duplicates/undismiss")
+    def duplicates_undismiss(request: Request, pairs: str = Form(...)):
+        if not re.fullmatch(r"\d+-\d+(,\d+-\d+)*", pairs):
+            raise HTTPException(400, "Bad post id")
+        with lock:
+            dupes.undismiss(conn, [tuple(int(x) for x in p.split("-")) for p in pairs.split(",")])
+        return done(request, "/duplicates", "Undone.")
 
     @app.get("/thumbs/{name}")
     def thumbs(name: str):
@@ -1458,26 +1872,29 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
             mine = {k: "you" for k, v in fields.items() if v and str(card["fields"].get(k) or "") != v}
             save_card(conn, pid, summary=form.get("summary"), notes=form.get("notes"), tags=form.get("tags"),
                       fields=fields, sources=mine)
+            if str(fields.get("status") or "") != str(card["fields"].get("status") or ""):
+                scrapbook.on_pc_status(conn, pid, fields["status"])
             recheck(pid)
-        return RedirectResponse(f"/posts/{pid}", status_code=303)
+        return done(request, f"/posts/{pid}", "Card saved.")
 
     @app.post("/posts/{pid}/boxes")
     def post_boxes(request: Request, pid: int, collection_id: int = Form(...), action: str = Form("add")):
+        from . import bulk as BK
         with lock:
             if D.get_post(conn, pid) is None:
                 raise HTTPException(404, "No such post")
-            box_or_404(collection_id)
-            try:
-                if action == "add":
-                    D.add_to_box(conn, pid, collection_id)
-                elif action == "remove":
-                    D.remove_from_box(conn, pid, collection_id)
-                else:
-                    raise ValueError("Unknown action")
-            except ValueError as e:
-                raise HTTPException(400, str(e))
+            box = box_or_404(collection_id)
+            if action == "add":
+                batch = BK.new_batch(conn, "file", f'Put {BK.what_text(conn, [pid])} in "{box["name"]}"',
+                                     BK.file_steps(conn, [pid], collection_id, "hand"))
+            elif action == "remove":
+                batch = BK.new_batch(conn, "take_out", f'Took {BK.what_text(conn, [pid])} out of "{box["name"]}"',
+                                     BK.out_steps(conn, [pid], collection_id))
+            else:
+                raise HTTPException(400, "Unknown action")
             recheck(pid)
-        return RedirectResponse(back(request, f"/posts/{pid}"), status_code=303)
+        return done(request, back(request, f"/posts/{pid}"),
+                    f'{"In" if action == "add" else "Out of"} "{box["name"]}".', undo_batch(batch))
 
     @app.post("/posts/{pid}/geocode")
     def post_geocode(pid: int):
@@ -1527,22 +1944,25 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
                     groups=groups, group=group, value=value, statuses=RESOURCE_STATUSES)
 
     @app.post("/posts/{pid}/status")
-    def post_status(request: Request, pid: int, status: str = Form(...)):
+    def post_status(request: Request, pid: int, status: str = Form("")):
+        """Empty clears it: pressing the status that is on turns it off."""
         with lock:
             if D.get_post(conn, pid) is None:
                 raise HTTPException(404, "No such post")
             allowed = {s for t in post_types(pid) for s in STATUSES.get(t, ())}
             if not allowed:
                 raise HTTPException(400, "Put this post in a box with a type first: statuses depend on the type.")
-            if status not in allowed:
+            if status and status not in allowed:
                 raise HTTPException(400, f"Unknown status: {status}")
             fields = dict(get_card(conn, pid)["fields"])
             fields["status"] = status
             save_card(conn, pid, fields=fields, sources={"status": "you"})
-        return RedirectResponse(back(request, f"/posts/{pid}"), status_code=303)
+            scrapbook.on_pc_status(conn, pid, status)
+        return done(request, back(request, f"/posts/{pid}"), f"Status: {status}." if status else "Status cleared.",
+                    status=status)
 
     @app.post("/posts/{pid}/products/{idx}/status")
-    def product_status(request: Request, pid: int, idx: int, status: str = Form(...)):
+    def product_status(request: Request, pid: int, idx: int, status: str = Form("")):
         from . import products as PR
         with lock:
             if D.get_post(conn, pid) is None:
@@ -1551,7 +1971,8 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
                 PR.set_status(conn, pid, idx, status)
             except ValueError as e:
                 raise HTTPException(400, str(e))
-        return RedirectResponse(back(request, f"/posts/{pid}"), status_code=303)
+        return done(request, back(request, f"/posts/{pid}"), f"Status: {status}." if status else "Status cleared.",
+                    status=status)
 
     @app.post("/posts/{pid}/products/{idx}")
     def product_edit(pid: int, idx: int, name: str = Form(""), brand: str = Form(""), price: str = Form(""),
@@ -1585,26 +2006,32 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
             if D.get_post(conn, pid) is None:
                 raise HTTPException(404, "No such post")
             try:
-                RD.mark(conn, pid, {"keep": "kept", "letgo": "let_go"}.get(what, what))
+                if what == "undo":
+                    RD.unmark(conn, pid)
+                else:
+                    RD.mark(conn, pid, {"keep": "kept", "letgo": "let_go"}.get(what, what))
             except ValueError as e:
                 raise HTTPException(400, str(e))
-        return RedirectResponse(back(request, "/still-want"), status_code=303)
+        return done(request, back(request, "/still-want"),
+                    {"undo": "Undone.", "keep": "Kept."}.get(what, "Let go: hidden from your boxes and the phone."),
+                    [] if what == "undo" else [[f"/still-want/{pid}/undo", {}]])
 
     @app.post("/posts/{pid}/let-go")
-    def post_let_go(pid: int):
+    def post_let_go(request: Request, pid: int):
         from . import rediscover as RD
         with lock:
             if D.get_post(conn, pid) is None:
                 raise HTTPException(404, "No such post")
             RD.mark(conn, pid, "let_go")
-        return RedirectResponse(f"/posts/{pid}", status_code=303)
+        return done(request, f"/posts/{pid}", "Let go: hidden from your boxes and the phone.",
+                    [[f"/posts/{pid}/bring-back", {}]])
 
     @app.post("/posts/{pid}/bring-back")
-    def post_bring_back(pid: int):
+    def post_bring_back(request: Request, pid: int):
         from . import rediscover as RD
         with lock:
             RD.bring_back(conn, pid)
-        return RedirectResponse(f"/posts/{pid}", status_code=303)
+        return done(request, f"/posts/{pid}", "Back in your boxes.")
 
     @app.get("/stats", response_class=HTMLResponse)
     def stats_page(request: Request):
@@ -1630,10 +2057,15 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
         from . import rediscover as RD
         with lock:
             try:
-                RD.spot_verdict(conn, pid, verdict, kind)
+                if verdict == "undo":
+                    RD.spot_forget(conn, pid)
+                else:
+                    RD.spot_verdict(conn, pid, verdict, kind)
             except ValueError as e:
                 raise HTTPException(400, str(e))
-        return RedirectResponse(back(request, "/spot-check"), status_code=303)
+        return done(request, back(request, "/spot-check"),
+                    "Undone." if verdict == "undo" else f"Counted as {verdict}.",
+                    [] if verdict == "undo" else [[f"/spot-check/{pid}/undo", {}]])
 
     @app.post("/search/ask")
     def search_ask(question: str = Form(...)):
@@ -1707,6 +2139,13 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
                       summary=card["summary"] or info["description"] or None)
         return RedirectResponse(f"/posts/{pid}", status_code=303)
 
+    def boxes_of(ids: list[int]) -> dict[int, list[dict]]:
+        """{post id: the boxes it is in}, for search results. A post that is only in Leave alone or hidden boxes is
+        not in it (it gets no Move and no tick), and those boxes are never named."""
+        from . import bulk as BK
+        off, shut = BK.private_boxes(conn), BK.only_private(conn, ids)
+        return {i: [b for b in D.boxes_for_post(conn, i) if b["id"] not in off] for i in ids if i not in shut}
+
     @app.get("/search", response_class=HTMLResponse)
     def search_page(request: Request, q: str = "", type: str = "", box: str = "", city: str = "", status: str = "",
                     year: str = "", letgo: str = "", message: str = ""):
@@ -1716,10 +2155,11 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
         with lock:
             results, total = FD.find(conn, params)
             opts = FD.options(conn)
+            homes = boxes_of([p["id"] for p in results])
         title = f"Search: {q}" if q else "Search"
         return page(request, "list.html", title=title, posts=results, q=q, picture_form=True, filters=params,
                     filter_options=opts, total=total, saved_searches=FD.saved(config.data_dir()),
-                    search_qs=urlencode(params), message=message)
+                    search_qs=urlencode(params), message=message, homes=homes)
 
     @app.post("/search/save")
     def search_save(name: str = Form(""), q: str = Form(""), type: str = Form(""), box: str = Form(""),
@@ -1856,8 +2296,11 @@ def create_app(db_path: Path, stages: "PL.Stages | None" = None, auto_understand
             summary = import_export(conn, data)
             set_up = apply_setup(conn, load_setup(), summary.new_collection_ids)
             set_up += create_missing(conn, load_setup())
-        started = runner.start() if auto_understand else False
+        from . import settings as ST
+        login = ST.login_on(config.data_dir())
+        # with the login off only captions are read, and you start that yourself after seeing the cost
+        started = runner.start() if auto_understand and login else False
         return page(request, "import_result.html", summary=summary, skipped=data.skipped, started=started,
-                    set_up=set_up)
+                    set_up=set_up, captions_next=not login)
 
     return app

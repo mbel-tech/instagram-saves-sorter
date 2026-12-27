@@ -125,7 +125,9 @@ def test_schemas_stay_within_the_documented_grammar_limits():
     for schema in (X.SCHEMA, X.SCHEMA_CAPTION):
         n = _walk(schema, {"objects": 0, "optional": 0, "unions": 0})
         assert n["optional"] == 0 and n["unions"] == 0 and n["objects"] <= 6
-        assert len(json.dumps(schema)) < 2500  # the old 47-key object was 3,381 characters and failed
+        # The old 47-key object was 3,381 characters and failed. 2,494 worked for weeks; the things list (one list
+        # for products and for several things in a post) adds two plain strings to it.
+        assert len(json.dumps(schema)) < 2600
 
 
 def test_field_pairs_and_escaped_box_names_come_back_right():

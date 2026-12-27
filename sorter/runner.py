@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import config
 from . import db as D
+from . import fetch as F
 from . import pipeline as PL
 from .filelock import take_lock, touch
 
@@ -32,22 +33,37 @@ class Runner:
         self.stages = stages
         self.busy = busy  # shared with the "Understand this post" button: one post at a time
         self._understand = understand
+        self._public = False  # this run opens posts without a login (public_read), whatever Settings says
+        self._reader = None  # public_read.PublicReader unless a test passes its own
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._sharp = threading.Lock()  # held while one scrapbook photo is fetched, so a run waits for it
         self._lock = threading.Lock()
-        self._st = {"running": False, "done": 0, "failed": 0, "current": "", "message": ""}
+        self._st = {"running": False, "public": False, "done": 0, "failed": 0, "current": "", "message": ""}
 
     # -- state kept on disk ------------------------------------------------------------------------------
     def _wanted(self) -> bool:
         try:
-            return bool(json.loads(self.state_path.read_text(encoding="utf-8")).get("wanted"))
+            st = json.loads(self.state_path.read_text(encoding="utf-8"))
+            self._was_public = bool(st.get("public"))
+            if self._was_public:  # you started it yourself, and it never uses the login
+                return bool(st.get("wanted"))
+            # with the login off, only a captions run you started yourself carries on: it costs Claude credits
+            return bool(st.get("wanted")) and (self._login_on() or bool(st.get("captions_only")))
         except (OSError, ValueError, AttributeError):
             return False
+
+    @staticmethod
+    def _login_on() -> bool:
+        from . import settings as ST
+        return ST.login_on(config.data_dir())
 
     def _set_wanted(self, on: bool) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.state_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"wanted": on}), encoding="utf-8")
+        public = on and self._public
+        tmp.write_text(json.dumps({"wanted": on, "public": public,
+                                   "captions_only": on and not public and not self._login_on()}), encoding="utf-8")
         os.replace(tmp, self.state_path)
 
     # -- control -----------------------------------------------------------------------------------------
@@ -55,17 +71,19 @@ class Runner:
         with self._lock:
             return dict(self._st)
 
-    def start(self, retry_failed: bool = False) -> bool:
+    def start(self, retry_failed: bool = False, public: bool = False) -> bool:
         """Start reading all unread posts (and posts that failed before, if retry_failed).
+        public: only the posts captions couldn't settle, opened without any Instagram login.
         False if a run is already going."""
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 return False
+            self._public = public
             self._set_wanted(True)
             self._stop.clear()
             self._keep_wanted = False
             self._retry_failed = retry_failed
-            self._st = {"running": True, "done": 0, "failed": 0, "current": "", "message": "Starting ..."}
+            self._st = {"running": True, "public": public, "done": 0, "failed": 0, "current": "", "message": "Starting ..."}
             self._thread = threading.Thread(target=self._run, name="understand-all", daemon=True)
             self._thread.start()
             return True
@@ -76,7 +94,7 @@ class Runner:
             t.join(timeout)
 
     def resume_if_wanted(self) -> bool:
-        return self.start() if self._wanted() else False
+        return self.start(public=self._was_public) if self._wanted() else False
 
     def stop(self, keep_wanted: bool = False) -> None:
         """Stop after the post being read. keep_wanted (the Update button): carry on after the restart."""
@@ -102,8 +120,11 @@ class Runner:
                 return {"ok": False, "error": f"The library was busy ({e}). Open the post to try again."}
 
     def _run(self) -> None:
-        conn = None
-        held = take_lock(self.db_path.parent / "reader.lock", READER_LOCK_STALE_S)
+        conn = reader = None
+        public = self._public
+        again = "press the button again" if public else "press Understand all"
+        with self._sharp:
+            held = take_lock(self.db_path.parent / "reader.lock", READER_LOCK_STALE_S)
         if held is None:  # the open sorter and the weekly check must never both read posts
             self._finish("Another window of the sorter is already reading posts.")
             return
@@ -114,9 +135,21 @@ class Runner:
             pause_every = int(os.environ.get("SORTER_BREAK_EVERY", PAUSE_EVERY))
             pause_s = float(os.environ.get("SORTER_BREAK_MINUTES", PAUSE_MINUTES)) * 60
             PL.forget_claude_failures(conn)
-            if os.environ.get("SORTER_CAPTION_FIRST", "1") != "0":
+            stages, only = self.stages, None
+            if public:
+                from . import public_read as PB
+                reader = self._reader or PB.PublicReader()
+                stages, only = PB.stages(self.stages, reader), lambda: PB.queue(conn, self._retry_failed)
+            elif os.environ.get("SORTER_CAPTION_FIRST", "1") != "0":
                 if not self._caption_pass(conn):
                     return
+            if not public and not self._login_on():  # captions only: Instagram is not asked anything
+                left = len(PL.needs_instagram(conn))
+                with self._lock:
+                    n = self._st["done"]
+                self._finish(f"Captions are read: {n:,} posts done from the caption alone. "
+                             f"{left:,} posts still need Instagram.")
+                return
             while True:
                 before = len(tried)
 
@@ -143,29 +176,38 @@ class Runner:
                 # (SORTER_PIPELINE=0 turns that off). A test's own understand runs one post at a time.
                 piped = (self._understand is None and PL.understand_post is PL._REAL_UNDERSTAND
                          and os.environ.get("SORTER_PIPELINE", "1") != "0")
-                s = PL.run_batch(conn, self.stages, limit=None, understand=counted, log=lambda m: None,
+                s = PL.run_batch(conn, stages, limit=None, only=only,
+                                 rest_s=(lambda: self._rest_or_sharpen(reader)) if public else None, understand=counted, log=lambda m: None,
                                  pipelined=piped, on_result=(lambda pid, out: after(conn, pid, out)) if piped else None,
                                  retry_failed=self._retry_failed,
                                  should_stop=self._stop.is_set, exclude=tried, pause_every=pause_every,
                                  pause_s=pause_s, wait=self._stop.wait,
                                  on_post=lambda pid, code: (touch(held), self._daily_backup(),
                                                            self._update(current=code, message=f"Reading {code}")),
-                                 on_rest=lambda s_: self._update(
-                                     current="", message=f"Resting {max(1, round(s_ / 60))} min: enough Instagram "
-                                                         "requests for this hour. It carries on by itself."))
+                                 on_rest=lambda s_: (touch(held), self._update(
+                                     current="", message="Waiting about 2 minutes between posts, on purpose"
+                                     if public and s_ <= PL.LONG_REST_S else
+                                     f"Resting {max(1, round(s_ / 60))} min: enough Instagram "
+                                     f"requests for this {'hour' if s_ <= 3600 else 'day'}. It carries on by itself.")))
                 if s["stopped"] == "stopped" or self._stop.is_set():
-                    self._finish("Stopped. Press Understand all to carry on.")
+                    self._finish(f"Stopped. {again[0].upper()}{again[1:]} to carry on.")
+                    return
+                if s["stopped"] == "closed":
+                    PB.unread_again(conn, s["closed"])
+                    self._finish(f"Paused: {len(s['closed'])} posts in a row did not open without a login. Instagram may "
+                                 "have stopped answering visitors for now. Everything read so far is kept. "
+                                 "Try again tomorrow.")
                     return
                 if s["stopped"] == "reorder":
                     continue
                 if s["stopped"] == "fatal":
                     last = s["errors"][-1].split(": ", 1)[-1]
-                    self._finish("Paused: " + last + ("" if last.endswith("Understand all.")
-                                                      else " Fix this, then press Understand all."))
+                    self._finish("Paused: " + last + ("" if last.endswith(("Understand all.", "button again."))
+                                                      or F.cooldown()[0] > 0 else f" Fix this, then {again}."))
                     return
                 if s["stopped"] == "repeated":
                     self._finish("Paused: three posts in a row failed, the last with: "
-                                 + s["errors"][-1].split(": ", 1)[-1] + " Fix this, then press Understand all.")
+                                 + s["errors"][-1].split(": ", 1)[-1] + f" Fix this, then {again}.")
                     return
                 if s["stopped"] == "fetch":
                     D.set_state(conn, "instagram_problem", "Three downloads in a row failed.")
@@ -245,14 +287,19 @@ class Runner:
                             after = " " + (self.on_done() or "")
                         except Exception as e:  # publishing is a bonus; the run itself succeeded
                             after = f" Publishing to your phone failed: {e}"
-                    self._finish("All posts are read." + extra + after.rstrip())
+                    first = "The posts that opened without a login are read." if public else "All posts are read."
+                    self._finish(first + extra + after.rstrip())
                     return
         except Exception as e:  # never die silently: show it on the home page
             from .log import LOG
             LOG.exception("reader stopped")
             self._finish(f"Stopped by an error: {e}")
         finally:
-            held.unlink(missing_ok=True)
+            held, self._held = self._held, None
+            if held is not None:  # _finish lets go of it; after that the lock may be someone else's
+                held.unlink(missing_ok=True)
+            if reader is not None:
+                reader.close()
             if conn is not None:
                 conn.close()
 
@@ -263,6 +310,7 @@ class Runner:
         if not total:
             return True
         self._update(message=f"Reading captions first: 0 of {total} ...")
+        self._daily_backup()
 
         def progress(pid, out):
             touch(self._held)
@@ -284,6 +332,54 @@ class Runner:
                                                      else " Fix this, then press Understand all."))
             return False
         return True
+
+    # -- the scrapbook's sharp photos ----------------------------------------------------------------------
+    def _sharpen(self, reader) -> bool:
+        from . import scrapbook as SB
+        return SB.fetch_big(self.db_path, Path(self.stages.thumbs_dir).parent, reader, self.stages.keyframes)
+
+    def _rest_or_sharpen(self, reader) -> float:
+        """Between two posts of a no-login run: a photo you cut in the scrapbook takes the next turn."""
+        left = reader.rest()
+        try:
+            if left <= 0 and self._sharpen(reader):
+                return reader.rest()
+        except Exception as e:  # noqa: BLE001 - a bonus: never stops the reading
+            from .log import LOG
+            LOG.warning("scrapbook photos: %s", e)
+        return left
+
+    def sharpen_one(self) -> bool:
+        """One scrapbook photo while nothing is being read. False when there was nothing to do, or a run is on."""
+        from . import public_read as PB
+        from . import scrapbook as SB
+        with self._sharp:
+            conn = D.connect(self.db_path)
+            try:
+                if self.status()["running"] or not SB.wants_big(conn, Path(self.stages.thumbs_dir).parent):
+                    return False
+            finally:
+                conn.close()
+            held = take_lock(self.db_path.parent / "reader.lock", READER_LOCK_STALE_S)
+            if held is None:
+                return False
+            reader = self._reader or PB.PublicReader()
+            try:
+                return self._sharpen(reader)
+            finally:
+                reader.close()
+                held.unlink(missing_ok=True)
+
+    def sharpen_when_idle(self, every: float = 600) -> None:
+        def loop():
+            from .log import LOG
+            while not self._quit.wait(every):
+                try:
+                    self.sharpen_one()
+                except Exception as e:  # noqa: BLE001 - never stop the app for this
+                    LOG.warning("scrapbook photos: %s", e)
+        self._quit = threading.Event()
+        threading.Thread(target=loop, name="scrapbook-photos", daemon=True).start()
 
     def _daily_backup(self) -> None:
         from .backup import backup_if_due

@@ -215,3 +215,20 @@ def test_runner_reads_captions_first_then_only_the_rest(tmp_path, monkeypatch):
     r.wait(10)
     assert full == [ids(conn)["BBB222"]]  # the caption-filed post never went to Instagram
     assert r.status()["done"] == 2 and r.status()["message"].startswith("All posts are read")
+
+
+def test_posts_added_mid_run_go_to_the_top_of_the_queue(tmp_path):
+    """Check for new posts while reading: the new saves are read next (newest saves first), not after the backlog."""
+    conn = lib(tmp_path, SavedPost("AAA111", "u", "a", 1), SavedPost("BBB222", "u", "a", 2),
+               SavedPost("CCC333", "u", "a", 3))
+    seen = []
+
+    def one(c, pid, st):
+        seen.append(D.get_post(c, pid)["shortcode"])
+        if len(seen) == 1:
+            import_export(c, ExportData([SavedPost("NEW999", "u", "a", 99)], []))
+        return {"ok": True, "error": ""}
+    s = P.run_batch(conn, P.Stages(), limit=None, understand=one, log=lambda m: None)
+    assert s["stopped"] == "reorder" and seen == ["CCC333"]
+    s = P.run_batch(conn, P.Stages(), limit=None, understand=one, log=lambda m: None, exclude=set())
+    assert seen[1] == "NEW999" and s["stopped"] == ""

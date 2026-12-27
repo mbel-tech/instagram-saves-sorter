@@ -1,4 +1,5 @@
 """Download one saved post (video or photos, caption, comments) on this computer, slowly."""
+import json
 import os
 import random
 import re
@@ -6,7 +7,7 @@ import threading
 import time
 import urllib.request
 
-from . import config
+from . import browser_id, config
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -79,27 +80,90 @@ class RateLimiter:
             self.last = self.clock()
 
 
+def pace_file() -> Path:
+    """Where the Instagram request times and any push-back stop are kept, so a restart forgets neither."""
+    env = os.environ.get("SORTER_PACE_FILE")
+    return Path(env) if env else config.data_dir() / "instagram-pace.json"
+
+
+def _read_pace(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_pace(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def usual_limits() -> tuple[int, int]:
+    return int(os.environ.get("SORTER_HOURLY_REQUESTS", "180")), int(os.environ.get("SORTER_DAILY_REQUESTS", "2500"))
+
+
+def public_limits() -> tuple[int, int]:
+    """(requests an hour, a day) for reading without a login. Instagram publishes no limit; 100 and 1,000 are a
+    cautious choice, about half of the 200 an hour people report. Never above the usual limits."""
+    hour, day = usual_limits()
+    return (min(hour, int(os.environ.get("SORTER_PUBLIC_HOURLY_REQUESTS", "100"))),
+            min(day, int(os.environ.get("SORTER_PUBLIC_DAILY_REQUESTS", "1000"))))
+
+
 class RequestBudget:
     """Logged-in Instagram requests in the last hour and day. The reader rests when either is spent:
-    SORTER_HOURLY_REQUESTS (default 180) and SORTER_DAILY_REQUESTS (default 2500)."""
+    SORTER_HOURLY_REQUESTS (default 180) and SORTER_DAILY_REQUESTS (default 2500).
 
-    def __init__(self, clock=time.time):
+    With a path (the app's BUDGET uses pace_file()), the times live in a file: a restart, a second window
+    and the weekly check all count against the same budget. Before, each start began again at zero."""
+
+    def __init__(self, clock=time.time, path=None):
         self.clock = clock
+        self.path = path  # a Path, a function that returns one, or None (in memory only)
         self.times: list[float] = []
         self.lock = threading.Lock()
+
+    def _where(self) -> Path | None:
+        return self.path() if callable(self.path) else self.path
+
+    def _load(self, now: float) -> list[float]:
+        where = self._where()
+        if where is None:
+            return [t for t in self.times if now - t < 86400]
+        raw = _read_pace(where).get("times")
+        return [float(t) for t in raw or [] if isinstance(t, (int, float)) and 0 <= now - t < 86400]
 
     def add(self, n: int = 1) -> None:
         with self.lock:
             now = self.clock()
-            self.times = [t for t in self.times if now - t < 86400] + [now] * n
+            self.times = self._load(now) + [now] * n
+            where = self._where()
+            if where is not None:
+                data = _read_pace(where)
+                data["times"] = self.times
+                try:
+                    _write_pace(where, data)
+                except OSError as e:  # the count is still kept in memory for this run
+                    from .log import LOG
+                    LOG.warning("could not save the Instagram request count to %s: %s", where, e)
 
-    def wait_seconds(self) -> float:
-        """0 when a post may go now, else how long until the hourly or daily budget has room again."""
-        hour = int(os.environ.get("SORTER_HOURLY_REQUESTS", "180"))
-        day = int(os.environ.get("SORTER_DAILY_REQUESTS", "2500"))
+    def used(self) -> tuple[int, int]:
+        """(requests in the last hour, requests in the last day)."""
         with self.lock:
             now = self.clock()
-            last_day = sorted(t for t in self.times if now - t < 86400)
+            day = self._load(now)
+            return sum(1 for t in day if now - t < 3600), len(day)
+
+    def wait_seconds(self, limits: tuple[int, int] | None = None) -> float:
+        """0 when a post may go now, else how long until the hourly or daily budget has room again.
+        limits: (an hour, a day) when they are lower than the usual ones (public_limits())."""
+        hour, day = limits or usual_limits()
+        with self.lock:
+            now = self.clock()
+            last_day = sorted(self._load(now))
             last_hour = [t for t in last_day if now - t < 3600]
             wait = 0.0
             # leave room for the 2-3 requests the next post may need
@@ -110,8 +174,79 @@ class RequestBudget:
             return max(0.0, wait)
 
 
+# -- the stop after a push-back --------------------------------------------------------------------------
+def pushback_hours() -> float:
+    return float(os.environ.get("SORTER_PUSHBACK_HOURS", "24"))
+
+
+def cooldown(clock=time.time) -> tuple[float, str]:
+    """(seconds left, why) of the stop after Instagram pushed back; (0, "") when there is none."""
+    data = _read_pace(pace_file())
+    try:
+        until = float(data.get("cooldown_until") or 0)
+    except (TypeError, ValueError):
+        until = 0.0
+    left = until - clock()
+    return (left, str(data.get("cooldown_reason") or "")) if left > 0 else (0.0, "")
+
+
+def start_cooldown(reason: str, clock=time.time) -> float:
+    """Instagram pushed back: no request to Instagram from any part of the sorter for pushback_hours(),
+    kept in a file so a restart, Resume or Understand all can't cut it short. Returns the end time."""
+    hours = pushback_hours()
+    if hours <= 0:
+        return 0.0
+    path = pace_file()
+    data = _read_pace(path)
+    until = clock() + hours * 3600
+    try:
+        until = max(until, float(data.get("cooldown_until") or 0))
+    except (TypeError, ValueError):
+        pass
+    data.update(cooldown_until=until, cooldown_reason=str(reason)[:500], cooldown_started=clock())
+    from .log import LOG
+    try:
+        _write_pace(path, data)
+    except OSError as e:
+        LOG.warning("could not save the Instagram stop to %s: %s", path, e)
+    LOG.warning("instagram: pushed back (%s). No requests to Instagram until %s.", reason,
+                time.strftime("%Y-%m-%d %H:%M", time.localtime(until)))
+    return until
+
+
+def cooldown_message(left: float, reason: str) -> str:
+    until = time.strftime("%a %H:%M", time.localtime(time.time() + left))
+    hours = left / 3600
+    return (f"Instagram pushed back ({reason}). The sorter asks Instagram nothing until {until} "
+            f"(about {hours:.0f} h from now), even after a restart. Then start it again.")
+
+
+def check_cooldown() -> None:
+    """Raise LoginTrouble while the push-back stop runs. Called before every request to Instagram."""
+    left, reason = cooldown()
+    if left > 0:
+        err = LoginTrouble(cooldown_message(left, reason or "an earlier refusal"))
+        err.cooling = True
+        raise err
+
+
+def pushed_back(message: str, reason: str) -> "LoginTrouble":
+    """A LoginTrouble for a real push-back, with the stop started."""
+    start_cooldown(reason)
+    return LoginTrouble(message)
+
+
+def check_login() -> None:
+    """Raise LoginTrouble while "Instagram login" is off in Settings. Called before your login is used."""
+    from . import settings as ST
+    if not ST.login_on(config.data_dir()):
+        err = LoginTrouble(ST.LOGIN_OFF)
+        err.login_off = True
+        raise err
+
+
 _limiter = RateLimiter()
-BUDGET = RequestBudget()
+BUDGET = RequestBudget(path=pace_file)
 
 
 # Held for the whole of every logged-in Instagram exchange, so requests never overlap, even while the
@@ -120,7 +255,9 @@ IG_LOCK = threading.RLock()
 
 
 def wait_turn() -> None:
+    check_cooldown()
     _limiter.wait()
+    check_cooldown()  # the stop may have started in another window while this one waited
 
 
 class _QuietLog:
@@ -138,6 +275,8 @@ def ydl_options(dest: Path) -> dict:
         "writethumbnail": True,
         "getcomments": True,
         "ignore_no_formats_error": True,
+        # yt-dlp would send its own browser name: use your Firefox's, so the login is seen from one browser
+        "http_headers": dict(browser_id.identity()),
         "noplaylist": False,
         "quiet": True,
         "no_warnings": True,
@@ -174,6 +313,7 @@ def _comments(info: dict) -> list[dict]:
 
 def fetch_post(shortcode: str, url: str, dest: Path, *, ydl_factory=None, kind: str = "",
                comments: bool = True) -> Fetched:
+    check_login()
     with IG_LOCK:
         return _fetch_post(shortcode, url, dest, ydl_factory=ydl_factory, kind=kind, comments=comments)
 
@@ -206,8 +346,10 @@ def _fetch_post(shortcode: str, url: str, dest: Path, *, ydl_factory=None, kind:
     except Exception as e:  # yt-dlp raises DownloadError and friends
         msg = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "").strip()
         if any(t in msg.lower() for t in TROUBLE):  # don't send Instagram more requests after a push-back
-            raise LoginTrouble(f"Instagram turned the sorter away ({msg}). Open Instagram in {config.browser_label()}, check you "
-                               "are still logged in and nothing asks you to confirm it's you, and wait an hour.") from e
+            raise pushed_back(f"Instagram turned the sorter away ({msg}). Open Instagram in {config.browser_label()}, check you "
+                              "are still logged in and nothing asks you to confirm it's you. "
+                              f"The sorter waits {pushback_hours():.0f} h before it asks Instagram anything again.",
+                              msg[:200]) from e
         # Photo posts (yt-dlp only does videos) and posts yt-dlp can't open: ask Instagram's own page.
         # It also tells a deleted or private post apart from a login problem.
         try:
@@ -257,7 +399,7 @@ def _download(url: str, out: Path, limit: int = 300 * 1024 * 1024, opener=None) 
     if not _CDN_RE.match(url):
         return None
     opener = opener or urllib.request.build_opener()
-    with opener.open(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as r:
+    with opener.open(urllib.request.Request(url, headers=browser_id.identity()), timeout=60) as r:
         data = r.read(limit + 1)
     if len(data) > limit:
         return None
@@ -265,7 +407,20 @@ def _download(url: str, out: Path, limit: int = 300 * 1024 * 1024, opener=None) 
     return out
 
 
+def _trouble(e, message: str) -> "LoginTrouble":
+    """Stop the run. A real push-back (refusal, login page, security check) also starts the long stop;
+    an answer the sorter doesn't know (S.Odd) or the stop itself doesn't."""
+    from . import sync as S
+    if getattr(e, "cooling", False):
+        return LoginTrouble(str(e))
+    if isinstance(e, S.Odd):
+        return LoginTrouble(message + " Then try again.")
+    return pushed_back(message + f" The sorter waits {pushback_hours():.0f} h before it asks Instagram anything again.",
+                       str(e)[:200])
+
+
 def _photo_client():
+    check_login()
     from . import sync as S
     jar = S.load_cookies()
     return S.Client(S.urllib_transport(jar), S.csrf_from(jar))
@@ -284,6 +439,7 @@ def _comment_list(com) -> list[dict]:
 
 def fetch_comments(shortcode: str, *, client=None) -> list[dict]:
     """One read-only request for a post's comments, asked only when Claude needs them to name the thing."""
+    check_login()
     with IG_LOCK:
         return _fetch_comments(shortcode, client=client)
 
@@ -291,7 +447,6 @@ def fetch_comments(shortcode: str, *, client=None) -> list[dict]:
 def _fetch_comments(shortcode: str, *, client=None) -> list[dict]:
     from . import sync as S
     wait_turn()
-    BUDGET.add(1)
     try:
         client = client or _photo_client()
         com = client.json(f"/api/v1/media/{media_id(shortcode)}/comments/", {"can_support_threading": "true"},
@@ -299,8 +454,8 @@ def _fetch_comments(shortcode: str, *, client=None) -> list[dict]:
     except S.Paused as e:
         if any(t in str(e).lower() for t in GONE):
             return []
-        raise LoginTrouble(f"Instagram turned the sorter away ({e}). Open Instagram in {config.browser_label()}, check you are "
-                           "still logged in and nothing asks you to confirm it's you, and wait an hour.") from e
+        raise _trouble(e, f"Instagram turned the sorter away ({e}). Open Instagram in {config.browser_label()}, check you "
+                          "are still logged in and nothing asks you to confirm it's you.") from e
     except Exception as e:  # noqa: BLE001 - cookies, network, an answer with another shape
         raise FetchError(f"Could not read the comments of {shortcode}: {type(e).__name__}: {e}") from e
     return _comment_list(com)
@@ -315,7 +470,6 @@ def fetch_photos(shortcode: str, dest: Path, *, client=None, download=None, comm
         if client is None:
             client = _photo_client()
         mid = media_id(shortcode)
-        BUDGET.add(1)
         info = client.json(f"/api/v1/media/{mid}/info/")
         if not info["items"]:
             err = FetchError(f"{shortcode} is gone: it was deleted or made private.")
@@ -325,7 +479,6 @@ def fetch_photos(shortcode: str, dest: Path, *, client=None, download=None, comm
         com = []
         if comments:
             try:
-                BUDGET.add(1)
                 com = client.json(f"/api/v1/media/{mid}/comments/", {"can_support_threading": "true"},
                                   list_key="comments")["comments"]
             except S.Paused:
@@ -337,9 +490,8 @@ def fetch_photos(shortcode: str, dest: Path, *, client=None, download=None, comm
             err = FetchError(f"{shortcode} is gone: it was deleted or made private.")
             err.empty = True
             raise err from e
-        raise LoginTrouble(f"Could not read the post {shortcode}: {e} Open Instagram in {config.browser_label()}, check "
-                           "you are still logged in and nothing asks you to confirm it's you, and wait an "
-                           "hour.") from e
+        raise _trouble(e, f"Could not read the post {shortcode}: {e} Open Instagram in {config.browser_label()}, check "
+                          "you are still logged in and nothing asks you to confirm it's you.") from e
     except FetchError:
         raise
     except Exception as e:  # noqa: BLE001 - cookies, network, an answer with another shape
@@ -370,7 +522,10 @@ def fetch_photos(shortcode: str, dest: Path, *, client=None, download=None, comm
                    thumb_src=images[0] if images else None)
 
 
-def make_thumb(src, out: Path, width: int = 320) -> Path:
+BIG_WIDTH = 1080  # the scrapbook's copy: enough for a stamp cut from a corner of the photo
+
+
+def make_thumb(src, out: Path, width: int = 320, quality: int = 70) -> Path:
     """A small WebP for lists and the phone dashboard. src is a path or a PIL image."""
     Image = need("PIL.Image")
     out = Path(out)
@@ -381,7 +536,7 @@ def make_thumb(src, out: Path, width: int = 320) -> Path:
         if im.width > width:
             im = im.resize((width, round(im.height * width / im.width)))
         tmp = out.with_suffix(".tmp")
-        im.save(tmp, "WEBP", quality=70)
+        im.save(tmp, "WEBP", quality=quality)
         os.replace(tmp, out)
     finally:
         im.close()

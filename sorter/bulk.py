@@ -9,6 +9,9 @@ A batch's detail is the list of steps it took, so undo walks them backwards:
   {"op": "tags", "post", "before"}              tags changed              -> old tags back
   {"op": "create_box", "box"}                   box made                  -> removed if still empty
   {"op": "mark", "post", "mark"}                post ignored (let go)     -> mark removed
+  {"op": "unsplit", "post"}                     post split into its things -> the things wait to be split again
+  {"op": "move_box", "box", "before"}           box moved inside another -> back under its old parent
+  {"op": "rename_box", "box", "before"}         box renamed               -> old name back
 """
 from __future__ import annotations
 
@@ -26,6 +29,7 @@ from .cards import get_card, save_card
 from .types import TYPES
 
 KEEP_BATCHES = 30
+NEW_BOX_MIN = 5  # a new box is offered in To sort only when Claude proposed it for this many posts
 PREVIEW = 12
 
 
@@ -56,6 +60,14 @@ def recent(conn: sqlite3.Connection, n: int = KEEP_BATCHES) -> list[dict]:
     return out
 
 
+def is_small(conn: sqlite3.Connection, batch_id: int, most: int = 50) -> bool:
+    """Only moves, tags or marks on a few posts: its own steps are all that is needed to take it back."""
+    row = conn.execute("SELECT detail FROM batches WHERE id = ?", (batch_id,)).fetchone()
+    steps = json.loads(row[0] or "[]") if row else []
+    return len({s.get("post") for s in steps}) <= most and all(
+        s.get("op") in ("add", "remove", "hide", "tags", "mark") for s in steps)
+
+
 def undo(conn: sqlite3.Connection, batch_id: int, *, backup: bool = True) -> int:
     """Undo one batch. Returns how many steps were undone. A backup is made first."""
     row = conn.execute("SELECT * FROM batches WHERE id = ?", (batch_id,)).fetchone()
@@ -84,7 +96,8 @@ def _undo_step(conn, s: dict) -> int:
     if op == "remove":
         conn.execute("DELETE FROM hidden_memberships WHERE post_id = ? AND collection_id = ?", (s["post"], s["box"]))
         return conn.execute("INSERT OR IGNORE INTO post_collections (post_id, collection_id, added_at, how) "
-                            "VALUES (?, ?, strftime('%s','now'), ?)", (s["post"], s["box"], s.get("how") or "hand")).rowcount
+                            "VALUES (?, ?, COALESCE(?, strftime('%s','now')), ?)",
+                            (s["post"], s["box"], s.get("at"), s.get("how") or "hand")).rowcount
     if op == "hide":
         conn.execute("DELETE FROM hidden_memberships WHERE post_id = ? AND collection_id = ?", (s["post"], s["box"]))
         return conn.execute("INSERT OR IGNORE INTO post_collections (post_id, collection_id, added_at, how) "
@@ -100,9 +113,23 @@ def _undo_step(conn, s: dict) -> int:
         return 1
     if op == "alias":
         return conn.execute("DELETE FROM aliases WHERE field = ? AND variant = ?", (s["field"], s["variant"])).rowcount
+    if op == "unsplit":
+        from .split import undo_step as unsplit
+        return unsplit(conn, s)
     if op == "delete_box":
         from .box_merge import undo_step
         return undo_step(conn, s)
+    if op == "set_about":
+        return conn.execute("UPDATE collections SET about = ? WHERE id = ?", (s.get("before") or "", s["box"])).rowcount
+    if op == "things_box":
+        return sum(conn.execute("UPDATE post_things SET box_id = ? WHERE post_id = ? AND idx = ?",
+                                (s["box"], pid, idx)).rowcount for pid, idx in s.get("rows") or [])
+    if op == "move_box":  # a box moved inside another goes back where it was
+        return conn.execute("UPDATE collections SET parent_id = ? WHERE id = ?", (s.get("before"), s["box"])).rowcount
+    if op == "rename_box":
+        return conn.execute("UPDATE collections SET name = ? WHERE id = ?", (s["before"], s["box"])).rowcount
+    if op == "set_type":
+        return conn.execute("UPDATE collections SET type = ? WHERE id = ?", (s.get("before") or "none", s["box"])).rowcount
     if op == "mark":
         n = conn.execute("DELETE FROM post_marks WHERE post_id = ? AND mark = ?", (s["post"], s["mark"])).rowcount
         if n and s.get("before"):
@@ -130,7 +157,31 @@ def _check_target(conn, box_id: int) -> dict:
         raise ValueError("That box doesn't exist any more.")
     if box_id in D.left_alone_boxes(conn):
         raise ValueError(f'"{box["name"]}" is marked Leave alone, so nothing is filed into it.')
+    if box_id in D.hidden_boxes(conn):
+        raise ValueError(f'"{box["name"]}" is hidden, so nothing is filed into it.')
     return box
+
+
+def private_boxes(conn) -> set[int]:
+    """Leave alone and hidden boxes: the Move picker never offers them and never takes a post out of one."""
+    return D.left_alone_boxes(conn) | D.hidden_boxes(conn)
+
+
+def only_private(conn, ids: list[int]) -> set[int]:
+    """The posts of `ids` that sit in Leave alone or hidden boxes and nowhere else."""
+    off = private_boxes(conn)
+    out: set[int] = set()
+    for pid in ids:
+        mine = {r[0] for r in conn.execute("SELECT collection_id FROM post_collections WHERE post_id = ?", (pid,))}
+        if off and mine and mine <= off:
+            out.add(pid)
+    return out
+
+
+def pick_list(conn) -> list[dict]:
+    """The boxes a post can be moved to: every box but Leave alone and hidden ones."""
+    off = private_boxes(conn)
+    return [{"id": b["id"], "path": b["path"], "count": b["count"]} for b in D.flat_boxes(conn) if b["id"] not in off]
 
 
 def file_steps(conn, ids: list[int], box_id: int, how: str) -> list[dict]:
@@ -154,9 +205,9 @@ def out_steps(conn, ids: list[int], box_id: int) -> list[dict]:
     return steps
 
 
-def file_posts(conn, ids: list[int], box_id: int, *, label: str = "") -> int | None:
+def file_posts(conn, ids: list[int], box_id: int, *, label: str = "", how: str = "bulk") -> int | None:
     box = _check_target(conn, box_id)
-    steps = file_steps(conn, ids, box_id, "bulk")
+    steps = file_steps(conn, ids, box_id, how)
     _recheck(ids, conn)
     return new_batch(conn, "file", label or f'Filed {len(steps)} into "{box["name"]}"', steps)
 
@@ -180,22 +231,58 @@ def make_box_and_file(conn, ids: list[int], name: str, type_: str) -> int | None
     return new_batch(conn, "file", f'Made "{name}" and filed {len(steps) - 1}', steps)
 
 
+def _source_boxes(conn, here: int, but: int = 0) -> list[int]:
+    """`here` and the boxes inside it: a box page shows the posts of all of them. Leave alone and hidden boxes
+    inside it keep their posts."""
+    off = private_boxes(conn)
+    return [here] + [b for b in D.descendant_ids(conn, here) if b not in (here, but) and b not in off]
+
+
+def what_text(conn, ids: list[int]) -> str:
+    if len(ids) == 1:
+        post = D.get_post(conn, ids[0])
+        return f"@{post['author']}" if post and post["author"] else "1 post"
+    return f"{len(ids):,} posts"
+
+
 def move_posts(conn, ids: list[int], from_box: int, to_box: int) -> int | None:
+    """Out of `from_box` (and the boxes inside it) and into `to_box`, as one change. Posts that are only in a
+    Leave alone or hidden box inside `from_box` stay where they are."""
     box = _check_target(conn, to_box)
+    source = D.get_collection(conn, from_box)
+    if source is None:
+        raise ValueError("That box doesn't exist any more.")
+    if from_box not in private_boxes(conn):
+        off = only_private(conn, ids)
+        ids = [i for i in ids if i not in off]
     steps = file_steps(conn, ids, to_box, "bulk")
     if from_box != to_box:
-        steps += out_steps(conn, ids, from_box)
+        for b in _source_boxes(conn, from_box, but=to_box):
+            steps += out_steps(conn, ids, b)
     _recheck(ids, conn)
-    return new_batch(conn, "move", f'Moved {len(ids)} to "{box["name"]}"', steps)
+    return new_batch(conn, "move", f'Moved {what_text(conn, ids)} from "{source["name"]}" to "{box["name"]}"', steps)
+
+
+def add_posts(conn, ids: list[int], to_box: int) -> int | None:
+    """Into `to_box`, and still in the boxes they were in. Posts that are only in Leave alone or hidden boxes are
+    left out."""
+    box = _check_target(conn, to_box)
+    off = only_private(conn, ids)
+    ids = [i for i in ids if i not in off]
+    steps = file_steps(conn, ids, to_box, "bulk")
+    _recheck(ids, conn)
+    return new_batch(conn, "file", f'Put {what_text(conn, [s["post"] for s in steps])} in "{box["name"]}"', steps)
 
 
 def take_out_posts(conn, ids: list[int], box_id: int) -> int | None:
+    """Out of the box and the boxes inside it."""
     box = D.get_collection(conn, box_id)
     if box is None:
         raise ValueError("That box doesn't exist any more.")
-    steps = out_steps(conn, ids, box_id)
+    steps = [s for b in _source_boxes(conn, box_id) for s in out_steps(conn, ids, b)]
     _recheck(ids, conn)
-    return new_batch(conn, "take_out", f'Took {len(steps)} out of "{box["name"]}"', steps)
+    return new_batch(conn, "take_out", f'Took {what_text(conn, sorted({s["post"] for s in steps}))} out of "{box["name"]}"',
+                     steps)
 
 
 def tag_posts(conn, ids: list[int], tag: str) -> int | None:
@@ -353,12 +440,16 @@ def inbox_groups(conn: sqlite3.Connection) -> list[dict]:
             put(f"box:{b['id']}", kind="box", title=f"Put in {b['path']}", box_id=b["id"])["ids"].append(pid)
         elif a["suggested_type"] not in ("", "none") and a["suggested_type"] in TYPES:
             t = a["suggested_type"]
-            put(f"type:{t}", kind="type", title=f"{TYPES[t].label}, no box yet", type=t,
+            put(f"type:{t}", kind="type", title=f"No box yet: make \"{TYPES[t].label}\"?", type=t,
                 new_name=TYPES[t].label)["ids"].append(pid)
         else:
             put("none", kind="none", title="No idea")["ids"].append(pid)
     for k, c in names.items():
         g = groups[f"new:{k}"]
+        if len(g["ids"]) < NEW_BOX_MIN:  # an idea for one or two posts: no box of its own, pick one by hand
+            groups.pop(f"new:{k}")
+            put("few", kind="none", title=f"Ideas for under {NEW_BOX_MIN} posts each: pick a box")["ids"].extend(g["ids"])
+            continue
         g["new_name"] = c.most_common(1)[0][0]
         g["title"] = f'New box "{g["new_name"]}"'
         g["type"] = g.pop("types").most_common(1)[0][0]

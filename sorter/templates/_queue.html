@@ -1,0 +1,58 @@
+{# The queue shared by To sort, Sort, One at a time, an opened group and Needs a look: presses wait here until Apply.
+   Set `hint` before including it. Without this script the buttons on those pages work one by one. #}
+<style>
+#queue{position:sticky;top:0;z-index:5;margin:.6rem 0;padding:.55rem 1rem}
+#queue.on{border-color:var(--accent);box-shadow:0 2px 10px rgba(0,0,0,.12)}
+#queue button:disabled{opacity:.45;cursor:default}
+#queue ul{list-style:none;margin:.4rem 0 0;padding:0;max-height:40vh;overflow:auto}
+#queue li{display:flex;gap:.6rem;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding:.3rem 0}
+[hidden]{display:none!important}
+.waiting{background:#e6f4ea;color:#14602a;border:1px solid #1a7f37;border-radius:8px;padding:.3rem .3rem .3rem .7rem;font-weight:600;animation:pressed .35s ease-out}
+@keyframes pressed{from{transform:scale(.94);background:#8fd3a4}}
+@media (prefers-reduced-motion:reduce){.waiting{animation:none}}
+</style>
+<div class="box" id="queue" data-hint="{{ hint }}" hidden><div class="row"><button type="button" id="apply" disabled>Apply</button><button type="button" class="ghost" id="clear" hidden>Clear all</button><button type="button" class="ghost" id="show" aria-expanded="false" aria-controls="qlist" hidden>Show list</button><span id="qmsg" role="status" style="flex:1;min-width:14rem"></span></div>
+<ul id="qlist" hidden></ul></div>
+<script>
+// The queue lives in this browser, so it is still here after opening a post and coming back, and all these pages
+// share it. A page sets onQueue (redraw its own marks) and onTakeBack (something left the queue).
+const QKEY="tosort-queue",$=id=>document.getElementById(id);
+let listed=false,memory=[],applying=false,note="",onQueue=()=>{},onTakeBack=()=>{};
+const load=()=>{try{const q=JSON.parse(localStorage.getItem(QKEY)||"[]");return Array.isArray(q)?q:[]}catch(e){return memory}};
+const save=q=>{memory=q;try{localStorage.setItem(QKEY,JSON.stringify(q))}catch(e){}};
+const enqueue=x=>{note="";save([...load().filter(y=>y.id!==x.id),x]);draw()};
+const idsOf=x=>[...(x.ids||[]),...(x.rest||[])];
+const taken=()=>new Set(load().flatMap(idsOf));  // every post already in the queue
+const posts=n=>n.toLocaleString("en")+(n===1?" post":" posts");
+function takeBack(id){if(applying)return;const x=load().find(y=>y.id===id);note="";save(load().filter(y=>y.id!==id));draw();if(x)onTakeBack([x])}
+function button(text,click){const b=document.createElement("button");b.type="button";b.className="ghost";b.textContent=text;b.disabled=applying;
+b.addEventListener("click",e=>{e.preventDefault();click()});return b}
+function mark(x,calm){const w=document.createElement("span"),t=document.createElement("span");w.className="row waiting";w.dataset.label=x.label;
+if(calm)w.style.animation="none";t.textContent="✓ Queued: "+x.label;w.append(t,button("Take back",()=>takeBack(x.id)));return w}
+function draw(){const q=load(),n=q.length;
+$("queue").hidden=!n&&!note&&!document.querySelector("[data-item],#stage,#pick");
+$("queue").classList.toggle("on",n>0);
+$("apply").disabled=!n||applying;$("apply").textContent=applying?"Applying…":n?`Apply ${n} ${n===1?"change":"changes"}`:"Apply";
+$("clear").hidden=!n;$("clear").disabled=applying;
+$("qmsg").textContent=note||(n?`${n} queued. Nothing is changed yet.`:$("queue").dataset.hint);
+$("show").hidden=!n;$("show").textContent=listed?"Hide list":"Show list";$("show").setAttribute("aria-expanded",listed);$("qlist").hidden=!n||!listed;
+$("qlist").replaceChildren(...q.map(x=>{const li=document.createElement("li"),t=document.createElement("span");t.textContent=x.label;li.append(t,button("Take back",()=>takeBack(x.id)));return li}));
+onQueue(q)}
+const say=t=>{note=t;draw()};
+$("show").addEventListener("click",()=>{listed=!listed;draw()});
+$("clear").addEventListener("click",()=>{const all=load();note="";save([]);draw();onTakeBack(all)});
+$("apply").addEventListener("click",async()=>{const sent=load();if(!sent.length||applying)return;
+applying=true;note="";draw();
+try{const r=await fetch("/bulk/apply",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({items:sent})});
+if(!r.ok)throw new Error("answer "+r.status);
+const out=await r.json(),ids=new Set(sent.map(x=>x.id)),d=out.done;
+save(load().filter(x=>!ids.has(x.id)));
+let msg=d.length?"Done: "+d.slice(0,5).join(" · ")+(d.length>5?` · and ${d.length-5} more`:"")+"."+(!out.undo?"":sent.some(x=>["flag","flags_ignore","name_decline"].includes(x.do))?" Filing, spellings and splits can be undone on Recent changes.":" Undo is on Recent changes."):"";
+if(out.problems.length)msg+=(msg?" ":"")+"Not done: "+out.problems.join(" · ");
+try{sessionStorage.setItem(QKEY,msg)}catch(e){}
+location.reload();
+}catch(e){applying=false;say(`Could not apply (${e.message}). Check the sorter is running, then press Apply again. Your changes are still waiting.`)}});
+try{note=sessionStorage.getItem(QKEY)||"";sessionStorage.removeItem(QKEY)}catch(e){}
+addEventListener("storage",e=>{if(e.key===QKEY)draw()});
+addEventListener("pageshow",e=>{if(e.persisted)draw()});
+</script>

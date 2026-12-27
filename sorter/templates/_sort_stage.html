@@ -1,0 +1,69 @@
+{# Sort and One at a time without reloads: a press is queued and the next page or card is swapped into #stage.
+   The next one is fetched while you look at this one: it is the same whatever you press. #}
+<script>
+let round=[],ahead=null,busy=false,turn=0,ended=false;
+const stage=()=>$("stage"),shown=()=>JSON.parse(stage().dataset.ids),mine=()=>load().filter(x=>round.includes(x.id));
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const body=(o,more=[])=>JSON.stringify({key:stage().dataset.key||"",all:Number(stage().dataset.all||0),n:mine().length,
+exclude:[...new Set([...taken(),...more])].sort((a,b)=>a-b),...o});
+async function get(b){const r=await fetch(stage().dataset.next,{method:"POST",headers:{"Content-Type":"application/json"},body:b});
+if(!r.ok)throw new Error("answer "+r.status);
+const s=new DOMParser().parseFromString(await r.text(),"text/html").getElementById("stage");
+s.querySelectorAll("img").forEach(i=>{new Image().src=i.getAttribute("src")});return s}
+function lookAhead(){ahead=null;if(!shown().length)return;const b=body({n:mine().length+1},shown());ahead={b,p:get(b)};ahead.p.catch(()=>{})}
+async function go(o={}){const me=++turn,b=body(o);busy=true;ended=!!o.end;
+try{const s=await(ahead&&ahead.b===b?ahead.p:get(b));if(me!==turn)return;
+stage().replaceWith(s);busy=false;dress();scrollTo(0,0);lookAhead()}
+catch(e){if(me!==turn)return;busy=false;ahead=null;stage().style.visibility="";document.querySelectorAll(".hit").forEach(x=>x.classList.remove("hit"));
+say(`Could not load the next one (${e.message}). Check the sorter is running, then reload this page. Your changes are still queued.`)}}
+function dress(){count();const t=$("tally"),m=mine();if(t&&stage().dataset.done){
+const sum=(what)=>m.reduce((n,x)=>n+(x.do===what?x.ids.length:0)+(x.rest&&(x.rest_do||"skip")===what?x.rest.length:0),0);
+if(m.length)t.textContent=`Queued: ${sum("file")} to file, ${sum("ignore")} to ignore, ${sum("skip")} left for later. Press Apply at the top to do it.`;
+else if(load().length)t.textContent="The rest is already queued. Press Apply at the top to do it.";
+else if(ended)t.textContent="Round ended. Nothing is queued."}}
+function count(){const all=[...stage().querySelectorAll("input[name=ids]")];if(!all.length)return;
+const on=all.filter(b=>b.checked).length,off=all.length-on;
+stage().querySelectorAll("[data-n=on]").forEach(e=>e.textContent=on);stage().querySelectorAll("[data-n=off]").forEach(e=>e.textContent=off);
+$("filerest").hidden=off===0}
+onQueue=()=>{const x=mine().at(-1),el=$("last"),old=el.querySelector(".waiting");
+if(!x){el.replaceChildren();return}
+el.replaceChildren(mark(x,old&&old.dataset.label===x.label));el.querySelector("button").append(Object.assign(document.createElement("kbd"),{textContent:"Z"}))};
+onTakeBack=async xs=>{const back=xs.filter(x=>round.includes(x.id)).at(-1);round=round.filter(id=>load().some(x=>x.id===id));
+if(!back){if(stage().dataset.done)await go();else lookAhead();return}
+await go({pid:back.ids[0]||0,...(back.key?{key:back.key}:{})});
+if(back.rest){const off=new Set(back.rest);stage().querySelectorAll("input[name=ids]").forEach(b=>{if(off.has(Number(b.value)))b.checked=false});count()}};
+async function press(x,b){enqueue({id:"p:"+shown()[0],...x});const id="p:"+shown()[0];if(!round.includes(id))round.push(id);draw();
+busy=true;b?.classList.add("hit");await wait(180);await go()}
+document.addEventListener("submit",e=>{const f=e.target,b=e.submitter;if(!stage().contains(f))return;
+if(f.method==="get"){e.preventDefault();if(applying||busy)return;const d=new FormData(f);if(stage().dataset.done)round=[];go(d.get("size")?{size:d.get("size")}:{});return}
+const to=b?.getAttribute("formaction")||f.getAttribute("action");
+if(to==="/sort/skipped")return;
+e.preventDefault();if(applying||busy)return;
+if(to==="/sort/hard/act"){const ids=shown(),who=f.dataset.who;
+if(b?.name==="action"){press({do:b.value,ids,label:`${b.value==="skip"?"Skip":"Ignore"} ${who}`},b);return}
+let box=b?.name==="box_id"?{id:b.value,path:b.dataset.path}:null;
+if(!box){const typed=$("otherin").value.trim().toLowerCase(),o=[...$("allboxes").options].find(o=>o.value.toLowerCase()===typed);
+if(!o){$("otherin").focus();say("Pick one of your boxes from the list.");return}box={id:o.dataset.id,path:o.value}}
+press({do:"file",how:"hand",ids,box_id:box.id,label:`File ${who} in ${box.path}`},b);return}
+const all=shown(),key=stage().dataset.key,ticks=[...f.querySelectorAll("input[name=ids]")],on=ticks.filter(t=>t.checked).map(t=>Number(t.value)),rest=all.filter(i=>!on.includes(i));
+if(to==="/sort/ignore")press({do:"ignore",ids:all,key,label:`Ignore ${posts(all.length)} from ${f.dataset.to}`},b);
+else if(to==="/sort/skip")press({do:"skip",ids:all,key,label:`Skip ${posts(all.length)} from ${f.dataset.to}`},b);
+else if(to==="/sort/file"){const ig=b?.name==="ignore_rest";
+if(!on.length)press({do:ig?"ignore":"skip",ids:all,key,label:`${ig?"Ignore":"Skip"} ${posts(all.length)} from ${f.dataset.to}`},b);
+else press({do:"file",ids:on,box_id:f.elements.box_id.value,key,...(rest.length?{rest,rest_do:ig?"ignore":"skip"}:{}),
+label:`File ${posts(on.length)} in ${f.dataset.to}`+(rest.length?ig?`, ignore ${rest.length}`:`, leave ${rest.length} for later`:"")},b)}});
+document.addEventListener("change",e=>{if(e.target.name==="ids")count()});
+document.addEventListener("click",e=>{if(e.target.closest("#otherbtn")){$("other").hidden=false;$("otherin").focus()}
+const end=e.target.closest("[data-end]");if(end){e.preventDefault();if(!busy&&!applying)go({end:1})}});
+document.addEventListener("keydown",e=>{if(e.ctrlKey||e.metaKey||e.altKey||e.repeat)return;const t=e.target,tag=t.tagName;
+if(t.id==="otherin"&&e.key==="Enter"){e.preventDefault();$("othergo").click();return}
+if(tag==="INPUT"&&t.type!=="checkbox"||tag==="TEXTAREA"||tag==="SELECT")return;
+if(e.key==="Enter"&&["A","BUTTON","SUMMARY"].includes(tag))return;
+const k=e.key.toLowerCase();let b=null;
+if(k==="enter")b=$("yes")||$("file")||$("again");else if(/^[1-4]$/.test(k))b=stage().querySelector(`[data-k="${k}"]`);
+else if(k==="x")b=$("ignore")||($("filerest")?.hidden?null:$("filerest"));else if(k==="s")b=$("skip");
+else if(k==="z")b=$("last").querySelector("button");else if(k==="b")b=$("otherbtn");
+if(b&&!busy){e.preventDefault();b.click()}});
+draw();
+if(shown().some(i=>taken().has(i))||stage().dataset.done&&load().length&&!stage().dataset.ended){stage().style.visibility="hidden";go()}else{dress();lookAhead()}
+</script>

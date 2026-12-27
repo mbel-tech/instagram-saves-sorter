@@ -13,12 +13,13 @@ const req = (body, headers = {}) => new Request("https://my-saves.pages.dev/api/
 
 test("worker keeps clean taps in metadata with an expiry", async () => {
   const TAPS = kv();
-  const r = await worker.fetch(req([{ id: "a1", k: "status", p: 7, t: 1000, v: "been", extra: "x" }, { k: "rm -rf", p: 1, t: 1 }]), { TAPS });
+  const r = await worker.fetch(req([{ id: "a1", k: "status", p: 7, t: 1000, v: "been", extra: "x" }, { k: "scrap", p: 7, t: 1001, v: "st:heart" }, { k: "rm -rf", p: 1, t: 1 }]), { TAPS });
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { kept: 1, ids: ["a1"] });
+  assert.deepEqual(await r.json(), { kept: 2, ids: ["a1", null] });
   const [[key, opts]] = [...TAPS.m.entries()];
   assert.match(key, /^tap:1000:/);
   assert.deepEqual(opts.metadata, { k: "status", p: 7, t: 1000, v: "been" });
+  assert.deepEqual([...TAPS.m.values()][1].metadata, { k: "scrap", p: 7, t: 1001, v: "st:heart" });
   assert.equal(opts.expirationTtl, 30 * 24 * 3600);
 });
 

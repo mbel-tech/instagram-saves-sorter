@@ -1,0 +1,3 @@
+{# Small buttons used on more than one page. #}
+{% macro status_chip(word, on) %}<button name="status" value="{{ "" if on else word }}" data-word="{{ word }}" class="chip{% if on %} on{% endif %}" aria-pressed="{{ "true" if on else "false" }}">{{ word }}</button>{% endmacro %}
+{% macro move_button(pid, from, name) %}<button type="button" class="link" data-move="{{ pid }}" data-from="{{ from }}" data-name="{{ name }}" title="{% if from %}Move out of {{ name }} into another box{% else %}Put in a box{% endif %} (M)">{% if from %}Move to…{% else %}Put in a box…{% endif %}</button>{% endmacro %}

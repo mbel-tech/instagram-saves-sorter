@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -88,13 +89,20 @@ def test_site_has_phone_files(tmp_path, export_data):
     assert "<script src=" not in view and "<link " not in view
 
 
-def test_tiles_only_for_widget_groups(tmp_path, export_data):
+def test_every_tile_goes_up(tmp_path, export_data):
+    # Stock photos only (no saves in them): the widget shows a few, the dashboard Home uses all of them.
+    from sorter.publish.phone import GROUPS
+    logic = (S.APP_DIR / "logic.js").read_text(encoding="utf-8")
+    home = {v for block in re.findall(r"const TILE_OF_(?:NAME|TYPE) = \{(.*?)\};", logic, re.S)
+            for v in re.findall(r':\s*"(\w+)"', block)}
+    assert {"videogames", "books", "ai", "places"} <= home
     conn, ids = lib(tmp_path, export_data)
     D.add_to_box(conn, ids["ABC123"], D.create_box(conn, "Trips", "places"))
     out = tmp_path / "site"
     S.write_site(conn, tmp_path, out, now=1)
-    assert (out / "tiles/places.jpg").stat().st_size > 1000
-    assert not (out / "tiles/food.jpg").exists() and not (out / "tiles/media.jpg").exists()
+    assert sorted(p.stem for p in (out / "tiles").iterdir()) == sorted(home | set(GROUPS))
+    for g in home | set(GROUPS):
+        assert 1000 < (out / f"tiles/{g}.jpg").stat().st_size <= 60 * 1024
 
 
 def test_phone_widget_setting(tmp_path):
@@ -104,3 +112,25 @@ def test_phone_widget_setting(tmp_path):
     assert widget_choice(load_settings(tmp_path).get("phone_widget")) == ["food", "places"]
     (tmp_path / "publish.json").write_text("{}")
     assert widget_choice(load_settings(tmp_path).get("phone_widget")) == ["media", "places", "food"]
+
+
+def test_dashboard_gets_the_fetched_covers(tmp_path, export_data):
+    conn, ids = lib(tmp_path, export_data)
+    films = D.create_box(conn, "Watch", "films_tv")
+    alone, hidden = D.create_box(conn, "Inspo", "films_tv"), D.create_box(conn, "Private", "films_tv")
+    D.set_leave_alone(conn, alone, True)
+    D.set_hidden(conn, hidden, True)
+    for sc in ("ABC123", "DEF456", "GHI789"):
+        D.add_to_box(conn, ids[sc], films)
+    D.add_to_box(conn, ids["DEF456"], alone)
+    D.add_to_box(conn, ids["GHI789"], hidden)
+    (tmp_path / "pics").mkdir()
+    for sc in ("ABC123", "DEF456", "GHI789"):
+        (tmp_path / "pics" / f"{sc}.webp").write_bytes(b"RIFFcover")
+    out = tmp_path / "site"
+    S.write_site(conn, tmp_path, out)
+    posts = {p["sc"]: p for p in json.loads((out / "data" / "index.json").read_text(encoding="utf-8"))["posts"]}
+    cv = posts["ABC123"]["cv"]
+    assert re.fullmatch(r"ABC123-c\d+", cv) and (out / "thumbs" / f"{cv}.webp").read_bytes() == b"RIFFcover"
+    assert all("cv" not in p for sc, p in posts.items() if sc != "ABC123")  # also in a Leave alone or hidden box: skipped
+    assert not list((out / "thumbs").glob("DEF456-c*")) and not list((out / "thumbs").glob("GHI789-c*"))

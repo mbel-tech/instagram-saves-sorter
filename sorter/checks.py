@@ -13,6 +13,7 @@ another, or that sit in a box marked Leave alone, never get flags.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import time
@@ -35,10 +36,13 @@ KINDS = {
     "no_pin": "Event venue not on the map",
     "pick_match": "Which one is it?",
     "phone_wrong": "You said it's wrong (from the phone)",
+    "several_things": "Several things in one post",
 }
 # Raised by look-ups, not by compute(): sync_flags leaves them alone.
 RAISED = {"pick_match", "phone_wrong"}
 COMPUTED = tuple(k for k in KINDS if k not in RAISED)
+# Shown on the PC only, never sent to the phone dashboard.
+PC_ONLY = {"several_things"}
 EARLY_DAYS = 180
 COLLAPSE_OVER = 200
 
@@ -124,6 +128,25 @@ def compute(conn: sqlite3.Connection, pid: int, alone: set[int] | None = None) -
     _place_checks(conn, pid, a, card, stype, typed, found)
     _event_checks(conn, pid, found)
 
+    # Several things in one post: each one goes into its own box (sorter/split.py).
+    from . import split as SP
+    several = False
+    if SP.waiting(conn, pid) and not SP.is_off(conn, pid):
+        steps = SP.plan(conn, pid)
+        several = True
+        you = SP.asked(conn, pid)
+        # A gift guide already in its Shopping box has its products as entries: nothing more to split.
+        only_products = steps and all(s["kind"] == "shopping" for s in steps) and PR_has(conn, pid) and \
+            all(s["box"] and s["box"]["id"] in {b["id"] for b, _ in typed} for s in steps)
+        if you or not only_products:
+            names = ", ".join(f'"{s["name"]}"' for s in steps)
+            msg = (f"Mentions {len(steps)} things: {names}." if len(steps) > 1 else
+                   f"You said this post mentions several things. Found so far: {names or 'none'}. "
+                   "Add the missing ones below.")
+            found[("several_things", "")] = (
+                msg, {"n": len(steps), "plan": steps, "you": you},
+                "|".join(f'{s["kind"]}:{s["name"]}' for s in steps) + ("|you" if you else ""))
+
     # Nothing to call it: in a typed box that matches what it was read as, but the main field is empty.
     # A shopping post listing its products (a gift guide, a carousel) names them there instead.
     from . import products as PR
@@ -132,6 +155,8 @@ def compute(conn: sqlite3.Connection, pid: int, alone: set[int] | None = None) -
             continue
         if t in PR.PRODUCT_TYPES and PR.has_named(conn, pid):
             break
+        if several:  # names its things in the list instead
+            break
         field = PRIMARY.get(t)
         if field and not str(card["fields"].get(field) or "").strip() and ("vote_unsure", field) not in found:
             flabel = next((f.label for f in TYPES[t].fields if f.key == field), field)
@@ -139,6 +164,11 @@ def compute(conn: sqlite3.Connection, pid: int, alone: set[int] | None = None) -
                                          {"field": field, "label": flabel}, "")
             break
     return found
+
+
+def PR_has(conn, pid: int) -> bool:
+    from . import products as PR
+    return PR.has_named(conn, pid)
 
 
 def _is_place(stype: str, typed) -> bool:
@@ -256,6 +286,19 @@ def pick_match(conn: sqlite3.Connection, flag_id: int, index: int) -> None:
     _close(conn, flag_id, "resolved")
 
 
+def split(conn: sqlite3.Connection, flag_id: int, pins: dict | None = None, chosen: dict | None = None) -> dict:
+    """Split the post: each thing it mentions goes into its own box (one change, undoable). chosen: {idx: box id}
+    you picked in the panel."""
+    from . import split as SP
+    f = get_flag(conn, flag_id)
+    if f is None or f["check"] != "several_things":
+        raise ValueError("No such doubt.")
+    res = SP.apply(conn, f["post_id"], pins, chosen)
+    _close(conn, flag_id, "resolved")
+    run_checks(conn, f["post_id"])
+    return res
+
+
 def mark_closed(conn: sqlite3.Connection, flag_id: int) -> None:
     """You agree the place has closed: its status becomes "closed" (yours) and the doubt closes."""
     f = get_flag(conn, flag_id)
@@ -355,6 +398,7 @@ def groups(conn: sqlite3.Connection) -> list[dict]:
             d["detail"] = json.loads(d["detail"] or "{}")
         except ValueError:
             d["detail"] = {}
+        d["sig"] = signature(d)
         by.setdefault(d["check"], []).append(d)
     out = [{"check": k, "title": KINDS.get(k, k), "flags": v, "collapsed": len(v) > COLLAPSE_OVER}
            for k, v in by.items()]
@@ -390,6 +434,64 @@ def get_flag(conn: sqlite3.Connection, flag_id: int) -> dict | None:
 def _close(conn, flag_id: int, status: str) -> None:
     with conn:
         conn.execute("UPDATE flags SET status = ?, closed_at = ? WHERE id = ?", (status, int(time.time()), flag_id))
+
+
+def signature(flag: dict) -> str:
+    """What the doubt said when it was shown. An answer that waited in the queue is used only if this is the same."""
+    said = json.dumps([flag["message"], flag["detail"], flag["value_seen"]], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha1(said.encode()).hexdigest()[:12]
+
+
+def check_still_asked(conn: sqlite3.Connection, flag_id: int, sig: str) -> dict:
+    """The doubt a queued answer is for, or ValueError when it is settled, has changed, or is off limits by now."""
+    f = get_flag(conn, flag_id)
+    if f is None or f["status"] != "open":
+        raise ValueError("That doubt was already settled.")
+    if _skip(conn, f["post_id"]):
+        raise ValueError("That post is merged, or in a Leave alone or hidden box now.")
+    if signature(f) != sig:
+        raise ValueError("That doubt has changed since you answered it. Look at it again.")
+    return f
+
+
+def apply_queued(conn: sqlite3.Connection, item: dict) -> str:
+    """One answer queued on Needs a look. Returns what it did."""
+    if item["do"] == "flags_ignore":  # "Ignore all of these": only the doubts that were on the page
+        n = 0
+        alone = D.left_alone_boxes(conn)
+        for flag_id in dict.fromkeys(int(x) for x in item["flag_ids"]):
+            f = get_flag(conn, flag_id)
+            if f and f["status"] == "open" and not _skip(conn, f["post_id"], alone):
+                _close(conn, flag_id, "ignored")
+                n += 1
+        if not n:
+            raise ValueError("Those doubts were already settled.")
+        return f"Ignored {n} {'doubt' if n == 1 else 'doubts'}"
+    flag_id, answer = int(item["flag_id"]), item["answer"]
+    f = check_still_asked(conn, flag_id, str(item["sig"]))
+    who = conn.execute("SELECT author FROM posts WHERE id = ?", (f["post_id"],)).fetchone()[0] or "a post"
+    if answer == "right":
+        its_right(conn, flag_id)
+        return f"Kept {who} as it is"
+    if answer == "ignore":
+        ignore(conn, flag_id)
+        return f"Ignored a doubt about {who}"
+    if answer == "fix":
+        fix(conn, flag_id, str(item["value"]))
+        return f"Fixed {f['field']} of {who}"
+    if answer == "move":
+        move(conn, flag_id, int(item["target_id"]))
+        return f"Moved {who} to {D.get_collection(conn, int(item['target_id']))['name']}"
+    if answer == "pick":
+        pick_match(conn, flag_id, int(item["target_id"]))
+        return f"Matched {who}"
+    if answer == "closed":
+        mark_closed(conn, flag_id)
+        return f"Marked {who} closed"
+    if answer == "next_year":
+        next_year(conn, flag_id)
+        return f"Moved the date of {who} one year on"
+    raise ValueError("Unknown answer.")
 
 
 def its_right(conn: sqlite3.Connection, flag_id: int) -> None:

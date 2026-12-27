@@ -1,7 +1,9 @@
 // saves-__VERSION__ : keeps the dashboard usable offline. Map tiles are never cached.
 const CACHE = "saves-__VERSION__";
 const THUMBS = "saves-thumbs";  // not tied to a version: thumbnails survive each new publish
-const SHELL = ["./", "app.js", "logic.js", "app.css", "placeholder.svg", "manifest.webmanifest",
+const BIG = "saves-big";  // the scrapbook's sharp photos, kept the same way
+const SHELL = ["./", "app.js", "logic.js", "scrapbook.js", "app.css", "scrapbook.css", "fonts/mansalva.woff2", "fonts/special-elite.woff2",
+  "data/scrapbook.json", "placeholder.svg", "manifest.webmanifest",
   "icon-180.png", "icon-512.png", "data/index.json"];
 
 self.addEventListener("install", (e) => {
@@ -10,7 +12,7 @@ self.addEventListener("install", (e) => {
 
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys()
-    .then((keys) => Promise.all(keys.filter((k) => k.startsWith("saves-") && k !== CACHE && k !== THUMBS)
+    .then((keys) => Promise.all(keys.filter((k) => k.startsWith("saves-") && k !== CACHE && k !== THUMBS && k !== BIG)
       .map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
@@ -49,6 +51,7 @@ self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET" || url.origin !== self.location.origin) return; // tiles and Maps links go straight out
   const path = url.pathname;
   if (/\/thumbs\//.test(path)) e.respondWith(cacheFirst(e.request, THUMBS));
-  else if (/\/leaflet\//.test(path)) e.respondWith(cacheFirst(e.request, CACHE));
+  else if (/\/big\//.test(path)) e.respondWith(cacheFirst(e.request, BIG));
+  else if (/\/(leaflet|fonts)\//.test(path)) e.respondWith(cacheFirst(e.request, CACHE));
   else e.respondWith(networkFirst(e.request));  // cards change with each publish: newest when online
 });

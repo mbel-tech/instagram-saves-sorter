@@ -8,7 +8,7 @@ Set-up, once, on the PC (`py -m sorter recipes-doc setup`):
   - a browser sign-in that lets the sorter touch only files it made itself (Drive scope drive.file);
   - the sign-in is kept in %LOCALAPPDATA%\\instagram-sorter\\google_token.json.
 
-The whole Doc is rewritten from the files each time (at most once every 30 seconds), so edits made in the Doc
+The whole Doc is rewritten from the files each time (about 10 seconds after a recipe is read or changed), so edits made in the Doc
 itself are replaced: change a recipe on the sorter's post page instead.
 Free: the Google Docs API costs nothing at this size (one write per update).
 """
@@ -27,7 +27,7 @@ from . import recipes as RC
 SCOPES = ["https://www.googleapis.com/auth/drive.file"]
 DOCS = "https://docs.googleapis.com/v1/documents"
 TITLE = "Recipes"
-WAIT = 30.0  # seconds to collect changes before one update
+WAIT = 10.0  # seconds to collect changes before one update (a read that files a post makes several changes)
 NOTE = ("Kept up to date by the Instagram sorter from saved posts. Edits made here are replaced: "
         "change a recipe on the sorter's post page instead.")
 
@@ -241,6 +241,23 @@ def push(data_dir: Path | None = None, session=None) -> int:
         _check(session.post(f"{DOCS}/{did}:batchUpdate", json={"requests": links}), "to link the index")
     _save_status(data_dir, last_ok=int(time.time()), last_error="", count=len(recipes))
     return len(recipes)
+
+
+def write_all(conn, data_dir: Path | None = None) -> dict:
+    """Settings > "Write every recipe into the Doc now": every recipe the library has gets its file, then the Doc
+    is rewritten at once. Free (no Claude call, no Instagram request). Returns {"written", "removed", "doc", "error"}:
+    doc is how many recipes the Doc holds now, or None when the Doc is not set up or Google refused."""
+    data_dir = Path(data_dir or config.data_dir())
+    out = {**RC.refresh_all(conn, data_dir), "doc": None, "error": ""}
+    if not is_set_up(data_dir):
+        out["error"] = "The Recipes Doc is not set up yet: run py -m sorter recipes-doc setup once."
+        return out
+    try:
+        out["doc"] = push(data_dir)
+    except DocError as e:
+        _save_status(data_dir, last_error=str(e)[:300])
+        out["error"] = str(e)
+    return out
 
 
 def setup(data_dir: Path | None = None) -> str:

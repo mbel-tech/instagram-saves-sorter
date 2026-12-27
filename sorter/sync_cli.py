@@ -83,7 +83,7 @@ def run(*, resume: bool = False, scheduled: bool = False, sync=None, ask=None, r
             else:
                 say("Reading the new posts here (one every 20 to 30 seconds) ...")
                 say(reader() or "Done.")
-        return 0 if res.status in ("ok", "busy") else 1
+        return 0 if res.status in ("ok", "busy", "off") else 1
     finally:
         if log:
             log.close()

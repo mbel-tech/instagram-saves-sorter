@@ -58,7 +58,17 @@ def lines(conn: sqlite3.Connection, data_dir: Path, *, run: dict, sync: dict, sc
     out = []
 
     ig = D.get_state(conn, "instagram_problem")
-    if sync.get("paused"):
+    login = ST.login_on(data_dir)
+    from .fetch import cooldown
+    resting = cooldown()[0]
+    if not login and resting > 0:
+        until = time.strftime("%a %H:%M", time.localtime(time.time() + resting))
+        out.append({"what": "Instagram", "ok": False, "text": "Instagram refused a request. The sorter asks it "
+                                                              f"nothing until {until}."})
+    elif not login:
+        out.append({"what": "Instagram", "ok": None, "text": "Instagram login is off (Settings). The sorter reads "
+                                                             "captions, and can open public posts without a login."})
+    elif sync.get("paused"):
         out.append({"what": "Instagram", "ok": False, "text": "Instagram login needs you: " + (sync.get("message")
                                                                                          or "the weekly check is paused.")})
     elif ig:
@@ -76,7 +86,10 @@ def lines(conn: sqlite3.Connection, data_dir: Path, *, run: dict, sync: dict, sc
         out.append({"what": "Claude", "ok": True, "text": "Claude is working."})
 
     last = sync.get("last")
-    if sync.get("running"):
+    if not login:
+        out.append({"what": "Weekly check", "ok": None, "text": "No weekly check while the Instagram login is off. "
+                                                                "New saves come in with a new export."})
+    elif sync.get("running"):
         out.append({"what": "Weekly check", "ok": True, "text": "Checking Instagram for new saves now."})
     elif last:
         fresh = now - (last.get("started_at") or 0) < 8 * 86400
@@ -91,7 +104,11 @@ def lines(conn: sqlite3.Connection, data_dir: Path, *, run: dict, sync: dict, sc
 
     pub = D.get_state(conn, "last_publish")
     if pub:
-        out.append({"what": "Phone", "ok": True, "text": f"Last publish to your phone {ago(pub['at'], now)}."})
+        text = f"Last publish to your phone {ago(pub['at'], now)}."
+        err = D.get_state(conn, "auto_publish_error")
+        if err and err["at"] >= pub["at"]:
+            text += f" The last automatic try ({ago(err['at'], now)}) failed: {err['value']}"
+        out.append({"what": "Phone", "ok": not (err and err["at"] >= pub["at"]), "text": text})
     else:
         out.append({"what": "Phone", "ok": None if not publish_project else False,
                     "text": "Not published to your phone yet."})
@@ -120,6 +137,8 @@ def progress(conn: sqlite3.Connection) -> dict:
         boxes.setdefault(pid, set()).add(cid)
     skip = {r[0] for r in conn.execute("SELECT post_id FROM merges")}
     skip |= {r[0] for r in conn.execute("SELECT id FROM posts WHERE gone = 1")}
+    from .my_films import own_ids
+    skip |= own_ids(conn)  # films added by hand: there is nothing to read
     if skip_boxes:
         skip |= {pid for pid, cs in boxes.items() if cs <= skip_boxes}
     posts = {r[0] for r in conn.execute("SELECT id FROM posts")} - skip

@@ -22,7 +22,7 @@ dev = ["pytest>=8", "httpx>=0.27", "pillow>=10.4", "av>=12"]
 packages = ["sorter", "sorter.publish"]
 
 [tool.setuptools.package-data]
-sorter = ["templates/*.html", "static/leaflet/*", "static/leaflet/images/*", "static/leaflet/markercluster/*", "dashboard/*", "dashboard/phone/*", "dashboard/tiles/*", "vision_words.txt"]
+sorter = ["templates/*.html", "static/leaflet/*", "static/leaflet/images/*", "static/leaflet/markercluster/*", "dashboard/*", "dashboard/phone/*", "dashboard/tiles/*", "dashboard/fonts/*", "vision_words.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

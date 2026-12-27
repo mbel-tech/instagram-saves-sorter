@@ -2,7 +2,7 @@
 // page itself, so there is no login. Taps become savestap:// links, which Scriptable catches and sends to the PC.
 (function () {
   "use strict";
-  const KINDS = ["All", "Movies", "TV series", "Books", "Games", "Podcasts"];
+  const KINDS = ["All", "Movies", "TV series", "Books", "Videogames", "Podcasts"];
   const DONE_LABEL = { places: "Been", films_tv: "Watched", books: "Read", games: "Played", podcasts: "Listened", recipes: "Cooked" };
 
   function filterPosts(posts, kind, status) {
@@ -86,7 +86,7 @@
     s.innerHTML = (p.thumb ? `<img alt="" src="${esc(p.thumb)}">` : "") +
       `<h2>${esc(p.title)}</h2><p>${esc(meta(p))}${p.status ? " · " + esc(p.status) : ""}${p.kept ? " · kept" : ""}</p>` +
       `<div class="acts"><button class="k">Keep</button>${p.done ? `<button class="d">${esc(doneLabel(p))}</button>` : ""}<button class="x">Bin</button></div>` +
-      (p.url ? `<button class="ig">Open in Instagram</button>` : "");
+      (p.url ? `<button class="ig">${p.url.startsWith("https://www.instagram.com/") ? "Open in Instagram" : "Open the film's page"}</button>` : "");
     s.querySelector(".k").onclick = () => send("keep", p);
     if (p.done) s.querySelector(".d").onclick = () => send("status", p, p.done);
     s.querySelector(".x").onclick = () => send("letgo", p);
@@ -114,6 +114,9 @@
     return h;
   }
 
+  const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+
+  // Media: a poster grid (covers and posters), filtered by kind and status. Tap a poster for Keep / Done / Bin.
   function renderList(posts) {
     const c = chipsFor(G, state.kind);
     if (c.kinds.length) app.appendChild(chipRow(c.kinds.map((k) => ({ label: k, value: k })), state.kind, (k) => {
@@ -126,19 +129,34 @@
       state.status, (s) => { state.status = s; render(); }));
     const shown = filterPosts(posts, state.kind, state.status);
     if (!shown.length) return empty();
+    const g = document.createElement("div");
+    g.className = "posters";
     for (const p of shown) {
-      const r = document.createElement("div");
-      r.className = "row";
-      r.innerHTML = (p.thumb ? `<img alt="" src="${esc(p.thumb)}">` : `<div class="ph"></div>`) +
-        `<div class="t"><b>${esc(p.title)}</b><small>${esc([p.kind, p.year, p.where].filter(Boolean).join(" · "))}</small></div>` +
-        (p.done && String(p.status || "").toLowerCase() !== p.done ? `<button class="ib" aria-label="${esc(doneLabel(p))}">✓</button>` : "") +
-        `<button class="ib" aria-label="Bin">🗑</button>`;
-      const btns = r.querySelectorAll("button");
-      if (btns.length === 2) btns[0].onclick = (e) => { e.stopPropagation(); send("status", p, p.done); };
-      btns[btns.length - 1].onclick = (e) => { e.stopPropagation(); send("letgo", p); };
-      r.onclick = () => openSheet(p);
-      app.appendChild(r);
+      const b = document.createElement("button");
+      const done = p.done && String(p.status || "").toLowerCase() === p.done;
+      b.innerHTML = `<div class="pic">${done ? `<span class="ok" aria-label="${esc(doneLabel(p))}">${CHECK}</span>` : ""}</div>` +
+        `<b>${esc(p.title)}</b><small>${esc([p.kind, p.year, p.where].filter(Boolean).join(" · "))}</small>`;
+      if (p.thumb) b.querySelector(".pic").style.backgroundImage = `url("${p.thumb}")`;
+      b.onclick = () => openSheet(p);
+      g.appendChild(b);
     }
+    app.appendChild(g);
+  }
+
+  // Places: the map on top and the list in a sheet under it, like Apple Maps.
+  function renderPull(posts, title) {
+    const s = document.createElement("div");
+    s.className = "pull";
+    s.innerHTML = `<div class="grab"></div><h2>${esc(title)}<small>${posts.length} ${posts.length === 1 ? "place" : "places"}</small></h2>`;
+    for (const p of posts) {
+      const r = document.createElement("button");
+      r.className = "prow";
+      r.innerHTML = `<div class="th"></div><div class="t"><b>${esc(p.title)}</b><small>${esc([p.city, p.status].filter(Boolean).join(" · "))}</small></div>`;
+      if (p.thumb) r.querySelector(".th").style.backgroundImage = `url("${p.thumb}")`;
+      r.onclick = () => openSheet(p);
+      s.appendChild(r);
+    }
+    app.appendChild(s);
   }
 
   function renderGrid(posts) {
@@ -194,7 +212,9 @@
       if (state.city) posts = posts.filter((p) => p.city === state.city);
       app.appendChild(chipRow([{ label: "Map", value: "map" }, { label: "Pictures", value: "list" }], state.mode,
         (m) => { state.mode = m; render(); }));
-      return state.mode === "map" ? renderMap(posts) : renderGrid(posts);
+      if (state.mode !== "map") return renderGrid(posts);
+      renderMap(posts);
+      return renderPull(posts, state.city || G.label);
     }
     if (G.view === "list") return renderList(posts);
     return renderGrid(posts);

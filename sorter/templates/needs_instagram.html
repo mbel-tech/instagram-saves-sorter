@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>{{ title }} <span class="muted">({{ "{:,}".format(total) }})</span></h1>
+<p class="muted">The caption in your export wasn't enough for these. This is only a list: opening this page asks Instagram nothing. <a href="/#understand">The home page</a> can open them without your login. Leave alone and hidden boxes are left out.</p>
+{% if waiting %}<p class="box">{{ "{:,}".format(waiting) }} captions are not read yet, so this list can grow. <a href="/#understand">Read them on the home page</a>.</p>{% endif %}
+<div class="chips"><a class="chip {% if not why %}on{% endif %}" href="/needs-instagram">All ({{ "{:,}".format(total) }})</a>{% for key, label, n in counts if n %}<a class="chip {% if why == key %}on{% endif %}" href="/needs-instagram?why={{ key }}">{{ label }} ({{ "{:,}".format(n) }})</a>{% endfor %}</div>
+<p class="muted">A post can need more than one thing.{% if matching > posts|length %} Showing the first {{ posts|length }} of {{ "{:,}".format(matching) }}.{% endif %}</p>
+<div class="grid" style="margin-top:1rem">{% for p in posts %}
+<div class="card"><div class="who"><a href="/posts/{{ p.id }}">{{ p.author or "unknown" }}</a></div><div class="muted">{{ p.saved_at|date }}</div>
+<div style="margin-top:.4rem"><a href="{{ p.url }}" target="_blank" rel="noopener">Open on Instagram</a></div></div>
+{% else %}<p class="muted">Nothing here.</p>{% endfor %}</div>
+{% endblock %}

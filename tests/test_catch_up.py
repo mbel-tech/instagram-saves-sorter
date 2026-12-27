@@ -181,7 +181,7 @@ def test_covers_and_posters_are_looked_up_at_app_start(tmp_path, monkeypatch):
     from sorter.web import create_app
     monkeypatch.setenv("SORTER_DATA_DIR", str(tmp_path))
     called = threading.Event()
-    monkeypatch.setattr(PX, "fetch_all", lambda conn, **kw: called.set() or {"saved": 0, "error": ""})
+    monkeypatch.setattr(PX, "fetch_all", lambda conn, **kw: called.set() or {"saved": 0, "tried": 0, "error": ""})
     create_app(tmp_path / "lib.db", auto_understand=True)
     assert called.wait(5)
 

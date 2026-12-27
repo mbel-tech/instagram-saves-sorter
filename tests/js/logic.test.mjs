@@ -174,3 +174,48 @@ test("phone taps: queue, pending, shown status, answered doubts", () => {
   assert.deepEqual(L.openFlags([{ id: 3 }, { id: 4 }], [b]).map((f) => f.id), [4]);
   assert.equal(L.newTap("wrong", 1, { v: "x".repeat(300) }).v.length, 200);
 });
+
+test("tileFor: by box name, then by type, else null", () => {
+  assert.equal(L.tileFor("films_tv"), "films");
+  assert.equal(L.tileFor("books"), "books");
+  assert.equal(L.tileFor("games", "Videogames"), "videogames");
+  assert.equal(L.tileFor("diy", "DIY ideas and tutorials"), "diy");
+  assert.equal(L.tileFor("resources", "AI"), "ai");
+  assert.equal(L.tileFor("resources", " Study  Resources "), "study");
+  assert.equal(L.tileFor("none", "Art inspiration"), "art");
+  assert.equal(L.tileFor("resources", "constructor"), null);
+  assert.equal(L.tileFor("recipes"), "food");
+  assert.equal(L.tileFor("tattoo_artists"), "tattoo");
+  assert.equal(L.tileFor("resources"), null);
+  assert.equal(L.tileFor(undefined), null);
+});
+
+test("layoutFor: posters, photos or rows", () => {
+  assert.equal(L.layoutFor("films_tv"), "poster");
+  assert.equal(L.layoutFor("podcasts"), "poster");
+  assert.equal(L.layoutFor("recipes"), "photo");
+  assert.equal(L.layoutFor("shopping"), "photo");
+  assert.equal(L.layoutFor("places"), "list");
+  assert.equal(L.layoutFor("none"), "list");
+});
+
+test("mapBox: first top box with a map, null when none", () => {
+  assert.equal(L.mapBox(index), 1);
+  assert.equal(L.mapBox({ ...index, boxes: index.boxes.filter((b) => b.id !== 1 && b.id !== 2) }), null);
+});
+
+test("tabFor: lights the right tab", () => {
+  assert.equal(L.tabFor("#/", 1), "home");
+  assert.equal(L.tabFor("", 1), "home");
+  assert.equal(L.tabFor("#/search?q=x", 1), "search");
+  assert.equal(L.tabFor("#/tag/yoga", 1), "search");
+  assert.equal(L.tabFor("#/box/inbox", 1), "tosort");
+  assert.equal(L.tabFor("#/map/1?path=", 1), "map");
+  assert.equal(L.tabFor("#/map/7", 1), "");
+  assert.equal(L.tabFor("#/card/5", 1), "");
+});
+
+test("pictures: the fetched cover first, then the post's own picture", () => {
+  assert.deepEqual(L.pictures({ sc: "ABC", cv: "ABC-c17" }), ["thumbs/ABC-c17.webp", "thumbs/ABC.webp"]);
+  assert.deepEqual(L.pictures({ sc: "ABC" }), ["thumbs/ABC.webp"]);
+});

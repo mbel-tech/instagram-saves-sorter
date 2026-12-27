@@ -209,7 +209,15 @@ def unmerge(conn: sqlite3.Connection, post_id: int) -> None:
         conn.execute("DELETE FROM merges WHERE post_id = ?", (post_id,))
 
 
-def dismiss(conn: sqlite3.Connection, a: int, b: int) -> None:
-    """These two are not the same thing: stop suggesting it."""
+def dismiss(conn: sqlite3.Connection, a: int, b: int) -> bool:
+    """These two are not the same thing: stop suggesting it. False if you had said so before."""
     with conn:
-        conn.execute("INSERT OR IGNORE INTO dismissed_pairs (a, b) VALUES (?, ?)", (min(a, b), max(a, b)))
+        return bool(conn.execute("INSERT OR IGNORE INTO dismissed_pairs (a, b) VALUES (?, ?)",
+                                 (min(a, b), max(a, b))).rowcount)
+
+
+def undismiss(conn: sqlite3.Connection, pairs: list[tuple[int, int]]) -> None:
+    """Undo of "They are not the same": these pairs can be suggested again."""
+    with conn:
+        for a, b in pairs:
+            conn.execute("DELETE FROM dismissed_pairs WHERE a = ? AND b = ?", (min(a, b), max(a, b)))

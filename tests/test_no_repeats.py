@@ -110,7 +110,8 @@ def test_type_group_uses_a_box_named_like_the_type(tmp_path):
     assert g[f"box:{b['work']}"]["ids"] == [pid]
 
 
-def test_proposal_matching_a_leave_alone_or_hidden_box_stays_new(tmp_path):
+def test_proposal_matching_a_leave_alone_or_hidden_box_stays_new(tmp_path, monkeypatch):
+    monkeypatch.setattr(BK, "NEW_BOX_MIN", 1)  # this test is about matching, not the size of an idea
     conn, b = setup(tmp_path)
     post(conn, "a", newbox="Poster inspo")
     post(conn, "b", newbox="Stuff")
@@ -186,7 +187,8 @@ def test_word_list_matches_italian_and_norwegian_names(tmp_path):
     assert N.same_box(conn, "Libri") is None  # no box for books
 
 
-def test_translated_proposals_join_one_group(tmp_path):
+def test_translated_proposals_join_one_group(tmp_path, monkeypatch):
+    monkeypatch.setattr(BK, "NEW_BOX_MIN", 1)  # this test is about matching, not the size of an idea
     conn, b = setup(tmp_path)
     post(conn, "a", newbox="Libri")
     post(conn, "b", newbox="Books")
@@ -229,6 +231,7 @@ def test_remembered_name_is_dropped_when_its_box_is_left_alone_later(tmp_path):
 
 
 def test_same_as_button_on_the_to_sort_page(tmp_path, monkeypatch):
+    monkeypatch.setattr(BK, "NEW_BOX_MIN", 1)  # this test is about the button, not the size of an idea
     monkeypatch.setenv("SORTER_DATA_DIR", str(tmp_path))
     conn, b = setup(tmp_path)
     ids = [post(conn, f"p{i}", newbox="Mangiare fuori") for i in range(2)]

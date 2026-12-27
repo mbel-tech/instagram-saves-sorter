@@ -1,18 +1,37 @@
 {% extends "base.html" %}
+{% block head %}{% include "_pick_style.html" %}{% endblock %}
 {% block body %}
 <div class="crumbs"><a href="/inbox">To sort</a> ›</div>
 <h1>{{ group.title }} <span class="muted">({{ posts|length }})</span></h1>
+{% set on = group.kind in ("box", "new", "type") %}{% set new = group.kind in ("new", "type") %}
+{% set hint = "Click pictures to pick or leave out, then press File. Nothing changes until you press Apply." %}{% include "_queue.html" %}
 <form method="post" id="pick">
-<div class="row box" style="position:sticky;top:0;z-index:5">
-<button type="button" class="ghost" onclick="document.querySelectorAll('#pick input[name=ids]').forEach(c=>c.checked=!c.checked)">Flip the ticks</button>
-<select name="box_id" aria-label="Box to file into">{% if group.kind != "box" %}<option value="0">(choose a box)</option>{% endif %}{% for b in boxes %}<option value="{{ b.id }}" {% if b.id == group.box_id %}selected{% endif %}>{{ b.path }}</option>{% endfor %}</select>
-<button formaction="/bulk/file">File the ticked ones there</button>
-{% if group.kind in ("new", "type") %}<span class="muted">or</span><input type="hidden" name="type" value="{{ group.type }}"><input type="text" name="name" value="{{ group.new_name }}" style="width:12rem" aria-label="Name of the new box"><button formaction="/bulk/new">Make this box and file them</button>{% endif %}
-<input type="hidden" name="back" value="/inbox/group?key={{ group.key|urlencode }}"></div>
-<div class="grid">
-{% for p in posts %}<label class="card" style="display:block;cursor:pointer"><input type="checkbox" name="ids" value="{{ p.id }}" {% if group.kind in ("box", "new", "type") %}checked{% endif %}>
-{% if thumb(p.shortcode) %}<img src="{{ thumb(p.shortcode) }}" alt="" loading="lazy" style="width:100%;border-radius:6px">{% endif %}
-<div class="who"><a href="/posts/{{ p.id }}">{{ p.author or "unknown" }}</a></div><div class="muted">{{ p.saved_at|date }}</div>
-{% if p.summary %}<div>{{ p.summary }}</div>{% endif %}</label>
-{% endfor %}</div></form>
+<div class="pg">
+{% for p in posts %}<label class="pick"><input type="checkbox" name="ids" value="{{ p.id }}"{% if on %} checked{% endif %}>
+{% if thumb(p.shortcode) %}<img class="pic" src="{{ thumb(p.shortcode) }}" alt="" loading="lazy">{% else %}<span class="pic"></span>{% endif %}<span class="tick"></span>
+<a href="/posts/{{ p.id }}" style="display:block;margin-top:.25rem;font-weight:600">{{ p.author or "post" }}</a><span class="muted">{{ p.saved_at|date }}</span>{% if p.summary %}<span class="sum">{{ p.summary }}</span>{% endif %}</label>
+{% endfor %}</div>
+<input type="hidden" name="back" value="/inbox/group?key={{ group.key|urlencode }}">
+<div class="row acts">
+{% if new %}<input type="hidden" name="type" value="{{ group.type }}"><input type="text" id="newname" name="name" value="{{ group.new_name }}" style="width:12rem" aria-label="Name of the new box"><button formaction="/bulk/new" id="makebox">Make this box and file <span data-n="on"></span></button><span class="muted">or</span>{% endif %}
+<select name="box_id" id="box" style="width:auto;max-width:13rem" aria-label="Box to file into">{% if group.kind != "box" %}<option value="0">(choose a box)</option>{% endif %}{% for b in boxes %}<option value="{{ b.id }}" {% if b.id == group.box_id %}selected{% endif %}>{{ b.path }}</option>{% endfor %}</select>
+<button formaction="/bulk/file"{% if new %} class="ghost"{% endif %}>File <span data-n="on"></span> there</button>
+<button type="button" class="ghost" id="flip" style="margin-left:auto">Flip the ticks</button></div></form>
+<script>
+const ticks=[...document.querySelectorAll("#pick input[name=ids]")];
+onQueue=()=>{const all=taken();ticks.forEach(t=>{const q=all.has(Number(t.value));if(q&&!t.disabled)t.dataset.was=t.checked?"1":"";
+if(!q&&t.disabled)t.checked=t.dataset.was==="1";if(q)t.checked=false;t.disabled=q;t.closest(".pick").classList.toggle("queued",q)});count()};
+const count=()=>document.querySelectorAll("#pick [data-n=on]").forEach(e=>e.textContent=ticks.filter(t=>t.checked).length);
+$("pick").addEventListener("change",count);
+$("flip").addEventListener("click",()=>{ticks.forEach(t=>{if(!t.disabled)t.checked=!t.checked});count()});
+$("pick").addEventListener("submit",e=>{e.preventDefault();if(applying)return;
+const make=e.submitter?.id==="makebox"||document.activeElement?.id==="newname",ids=ticks.filter(t=>t.checked&&!t.disabled).map(t=>Number(t.value));
+if(!ids.length){say("Tick at least one post first.");return}
+const box=$("box"),name=$("newname")?.value.trim();
+if(make&&!name){$("newname").focus();return}
+if(!make&&!Number(box.value)){box.focus();say("Choose a box first.");return}
+enqueue({id:"t:"+Date.now(),ids,...(make?{do:"new",name,type:$("pick").elements.type.value,label:`Make the box "${name}" and file ${posts(ids.length)}`}:
+{do:"file",box_id:box.value,label:`File ${posts(ids.length)} in ${box.selectedOptions[0].text}`})})});
+draw();
+</script>
 {% endblock %}

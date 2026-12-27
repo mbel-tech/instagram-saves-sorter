@@ -172,7 +172,7 @@ async function main() {
 
   async function buildWidget() {
     const w = new ListWidget();
-    w.backgroundColor = Color.dynamic(new Color("#f2f2f7"), new Color("#1b1e24"));
+    w.backgroundColor = Color.dynamic(new Color("#f2f2f7"), new Color("#1c1c1e"));
     w.refreshAfterDate = new Date(Date.now() + 30 * 60 * 1000);
     w.setPadding(6, 6, 6, 6);
     if (!ready()) {
@@ -190,34 +190,28 @@ async function main() {
     const groups = index.widget.map((id) => index.groups.find((g) => g.id === id)).filter(Boolean)
       .slice(0, family === "small" ? 1 : 3);
     const row = w.addStack();
-    row.spacing = 6;
+    row.spacing = 4;
     for (const g of groups) {
       const tile = row.addStack();
       tile.layoutVertically();
       tile.cornerRadius = 16;
       // Widgets have no "share the width" layout, so each tile gets a fixed share of a ~330 pt wide widget.
-      const width = family === "small" ? 0 : Math.floor((330 - 6 * (groups.length - 1)) / groups.length);
+      const width = family === "small" ? 0 : Math.floor((330 - 4 * (groups.length - 1)) / groups.length);
       tile.size = family === "small" ? new Size(0, 0) : new Size(width, family === "large" ? 330 : 145);
       const img = await tileImage(g.id, index.updated_at);
       if (img) tile.backgroundImage = img;
-      else tile.backgroundColor = new Color("#555b66");
+      else tile.backgroundColor = new Color("#48484a");
       tile.url = URLScheme.forRunningScript() + "?group=" + encodeURIComponent(g.id);
-      tile.setPadding(6, 6, 6, 6);
+      // The photo has a dark fade baked into its bottom, so the name sits straight on it (no panel, no border).
+      tile.setPadding(8, 10, 9, 10);
       tile.addSpacer();
-      const glass = tile.addStack();
-      glass.layoutVertically();
-      glass.backgroundColor = new Color("#1e1e28", 0.35);
-      glass.borderColor = new Color("#ffffff", 0.45);
-      glass.borderWidth = 1;
-      glass.cornerRadius = 11;
-      glass.setPadding(5, 8, 5, 8);
-      const name = glass.addText(g.label);
-      name.font = Font.boldSystemFont(14);
+      const name = tile.addText(g.label);
+      name.font = Font.semiboldSystemFont(13);
       name.textColor = Color.white();
       name.lineLimit = 1;
-      const cap = glass.addText(tileCaption(g));
+      const cap = tile.addText(tileCaption(g));
       cap.font = Font.mediumSystemFont(11);
-      cap.textColor = new Color("#ffffff", 0.9);
+      cap.textColor = new Color("#ffffff", 0.88);
       cap.lineLimit = 1;
       if (family === "small") w.url = tile.url;
     }

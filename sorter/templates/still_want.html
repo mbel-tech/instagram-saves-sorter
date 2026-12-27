@@ -1,16 +1,17 @@
 {% extends "base.html" %}
 {% block body %}
-<h1>Still want it?</h1>
-<p class="muted">Saves over two years old that you never touched. <strong>Keep</strong> leaves it where it is. <strong>Let go</strong> hides it from your boxes and the phone. Nothing is deleted: search with "Only ones I let go" to find it again and bring it back. {{ left }} left to look at.</p>
+<h1>Still want it? <span class="muted">({{ "{:,}".format(left) }})</span></h1>
+<p class="muted">Saves over two years old that you never touched. <strong>Let go</strong> hides one from your boxes and the phone. Nothing is deleted: search with "Only ones I let go" finds it again.</p>
 <div class="grid">
 {% for p in posts %}
-<div class="card">{% if thumb(p.shortcode) %}<a href="/posts/{{ p.id }}"><img src="{{ thumb(p.shortcode) }}" alt="" loading="lazy" style="width:100%;border-radius:6px"></a>{% endif %}
-<div class="who"><a href="/posts/{{ p.id }}">{{ p.author or "unknown" }}</a></div>
+<div class="card post" data-row data-post="{{ p.id }}">{% if thumb(p.shortcode) %}<a href="/posts/{{ p.id }}" tabindex="-1" aria-hidden="true"><img class="pic" src="{{ thumb(p.shortcode) }}" alt="" loading="lazy"></a>{% endif %}
+<div class="in"><div class="who"><a href="/posts/{{ p.id }}">{{ p.author or "unknown" }}</a></div>
 <div class="muted">saved {{ p.saved_at|date }}</div>
-{% if p.card.summary %}<div>{{ p.card.summary }}</div>{% endif %}
-<div class="row" style="margin-top:.4rem"><form method="post" action="/still-want/{{ p.id }}/keep"><button>Keep</button></form>
-<form method="post" action="/still-want/{{ p.id }}/letgo"><button class="ghost">Let go</button></form>
-<a href="{{ p.url }}" target="_blank" rel="noopener">Instagram</a></div></div>
+{% if p.card.summary %}<div class="sum">{{ p.card.summary }}</div>{% endif %}
+<div class="row end"><form method="post" action="/still-want/{{ p.id }}/keep" data-inplace="row"><button>Keep</button></form>
+<form method="post" action="/still-want/{{ p.id }}/letgo" data-inplace="row"><button class="ghost">Let go</button></form>
+<a href="{{ p.url }}" target="_blank" rel="noopener">Instagram</a></div></div></div>
 {% else %}<p>Nothing old and untouched left. Well done.</p>{% endfor %}
 </div>
+{% if left > posts|length %}<p><a class="chip" id="more" href="/still-want">Show the next ones</a></p>{% endif %}
 {% endblock %}

@@ -167,6 +167,12 @@ def bring_back(conn: sqlite3.Connection, pid: int) -> None:
         conn.execute("DELETE FROM post_marks WHERE post_id = ? AND mark = 'let_go'", (pid,))
 
 
+def unmark(conn: sqlite3.Connection, pid: int) -> None:
+    """Undo of Keep or Let go: the post is asked about again."""
+    with conn:
+        conn.execute("DELETE FROM post_marks WHERE post_id = ?", (pid,))
+
+
 def is_let_go(conn: sqlite3.Connection, pid: int) -> bool:
     return conn.execute("SELECT 1 FROM post_marks WHERE post_id = ? AND mark = 'let_go'", (pid,)).fetchone() is not None
 
@@ -237,6 +243,12 @@ def spot_verdict(conn: sqlite3.Connection, pid: int, verdict: str, kind: str) ->
     with conn:
         conn.execute("INSERT OR REPLACE INTO spot_checks (post_id, type, verdict, at) VALUES (?, ?, ?, ?)",
                      (pid, kind if kind in TYPES else "none", verdict, int(time.time())))
+
+
+def spot_forget(conn: sqlite3.Connection, pid: int) -> None:
+    """Undo of Right or Wrong."""
+    with conn:
+        conn.execute("DELETE FROM spot_checks WHERE post_id = ?", (pid,))
 
 
 def spot_score(conn: sqlite3.Connection) -> list[dict]:

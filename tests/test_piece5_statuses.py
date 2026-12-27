@@ -60,7 +60,7 @@ def test_one_click_status_on_post_and_box_pages(tmp_path, monkeypatch):
     c.post(f"/posts/{pid}/status", data={"status": "been"})
     card = get_card(conn, pid)
     assert card["fields"]["status"] == "been" and card["sources"]["status"] == "you"
-    assert 'class="chip on">been' in c.get(f"/collections/{places}").text
+    assert 'class="chip on" aria-pressed="true">been' in c.get(f"/collections/{places}").text
     assert c.post(f"/posts/{pid}/status", data={"status": "bought"}).status_code == 400
 
 
@@ -124,4 +124,4 @@ def test_export_for_google_my_maps(tmp_path, monkeypatch):
     assert "Status: been" in body and "instagram.com/p/a/" in body and r.headers["x-places-without-pin"] == "1"
     only = c.get(f"/collections/{places}/export.kml", params={"city": "milan"}).text
     assert only.count("<Placemark>") == 1
-    assert "Export for Google My Maps" in c.get(f"/collections/{places}").text
+    assert "Export pins for Google My Maps" in c.get(f"/collections/{places}").text

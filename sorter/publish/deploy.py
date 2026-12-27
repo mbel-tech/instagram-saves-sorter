@@ -63,15 +63,25 @@ def publish(conn, data_dir: Path, site_dir: Path, *, build_only: bool = False, r
     from ..vision import refresh
     vnote = refresh(conn, data_dir, lock=lock)  # look-alikes (optional extra); short locks, not the whole time
     vnote = ((" " + vnote) if vnote.startswith("Look-alikes skipped") else "") + tnote
+    from .. import db as D
+    from .. import scrapbook as SB
     with lock or contextlib.nullcontext():
         summary = write_site(conn, data_dir, site_dir)
+        waiting = D.get_state(conn, SB.WAITING) if project and not build_only else None
+        if waiting:  # in this copy; what changes during the upload counts for the next one
+            D.clear_state(conn, SB.WAITING)
     if build_only:
         return PublishResult(summary, note="Built only, not uploaded." + vnote)
     if not project:
         return PublishResult(summary, note='Built, but not online yet: set up Cloudflare once (README "Your phone '
                                            'dashboard") and add "cloudflare_project" to publish.json.' + vnote)
-    deploy(site_dir, project, runner=runner)
-    from .. import db as D
+    try:
+        deploy(site_dir, project, runner=runner)
+    except Exception:
+        if waiting:
+            with lock or contextlib.nullcontext():
+                D.set_state(conn, SB.WAITING, waiting["value"])
+        raise
     with lock or contextlib.nullcontext():
         D.set_state(conn, "last_publish", f"https://{project}.pages.dev")
     return PublishResult(summary, url=f"https://{project}.pages.dev", note="Online. Your phone gets it next time "

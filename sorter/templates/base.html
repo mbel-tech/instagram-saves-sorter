@@ -3,44 +3,107 @@
 <title>{% block title %}{{ title ~ " · " if title }}Saved posts{% endblock %}</title>
 {% block head %}{% endblock %}
 <style>
-:root{--ink:#1f2328;--muted:#6b7280;--line:#e5e7eb;--accent:#3557c6;--bg:#f7f7f8}
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg)}
+:root{color-scheme:light;--ink:#16181d;--muted:#5f636b;--line:#dfe1e6;--accent:#0062ce;--bg:#f2f2f7;--card:#fff;--fill:#e9eaef;
+--tint:#e6f0fb;--ok:#1a7f37;--bad:#b00020;--warn:#8a5300;--radius:12px}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.45;color:var(--ink);background:var(--bg)}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
-header{display:flex;gap:1rem;align-items:center;padding:.7rem 1.2rem;background:#fff;border-bottom:1px solid var(--line)}
-header .brand{font-weight:700;color:var(--ink)}header form{flex:1;max-width:420px}
-header input{width:100%;padding:.45rem .7rem;border:1px solid var(--line);border-radius:8px}
-.wrap{display:flex;min-height:calc(100vh - 52px)}
-aside{width:250px;flex:none;background:#fff;border-right:1px solid var(--line);padding:1rem;overflow:auto}
-aside ul{list-style:none;margin:0;padding-left:.9rem}aside>ul{padding-left:0}
-aside li{margin:.15rem 0}aside .n{color:var(--muted);font-size:.85em}
-main{flex:1;padding:1.2rem 1.6rem;min-width:0}
-h1{font-size:1.45rem;margin:.2rem 0 .8rem}.muted{color:var(--muted)}.error{color:#b00020}
-table{border-collapse:collapse;width:100%;background:#fff}td,th{padding:.45rem .6rem;border-bottom:1px solid var(--line);text-align:left}
-.box{background:#fff;border:1px solid var(--line);border-radius:10px;padding:1rem;margin:1rem 0}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:.8rem}
-.card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:.8rem}
-.card .who{font-weight:600}.chips{display:flex;flex-wrap:wrap;gap:.4rem;margin:.4rem 0 1rem}
-.chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:.2rem .7rem;font-size:.9em}
-.chip.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+[hidden]{display:none!important}
+/* top bar */
+header{display:flex;gap:.6rem 1rem;align-items:center;flex-wrap:wrap;padding:.6rem 1.2rem;background:var(--card);border-bottom:1px solid var(--line)}
+header .brand{font-weight:700;font-size:1.05rem;color:var(--ink);width:234px}header form{flex:1 1 220px;max-width:420px}
+header input{width:100%;padding:.5rem .8rem;border:1px solid transparent;border-radius:10px;background:var(--fill);font:inherit}
+#running{display:flex;align-items:center;gap:.45rem;font-size:.88em;color:var(--muted);margin-left:auto}#running::before{content:"";width:.6rem;height:.6rem;border-radius:50%;background:var(--ok);animation:beat 1.6s ease-in-out infinite}
+#running.over::before{animation:none}@keyframes beat{50%{opacity:.25}}
+header nav{display:flex;flex-wrap:wrap;gap:.2rem}
+header nav a{color:var(--ink);padding:.4rem .7rem;border-radius:8px;white-space:nowrap}header nav a:hover{background:var(--fill);text-decoration:none}
+header nav a.on{background:var(--tint);color:var(--accent);font-weight:600}
+/* side list of boxes */
+.wrap{display:flex;align-items:flex-start;min-height:calc(100vh - 58px)}
+aside{width:250px;flex:none;position:sticky;top:0;max-height:100vh;overflow:auto;padding:1rem .7rem}
+aside summary{font-size:.8rem;font-weight:600;color:var(--muted);padding:.2rem .6rem}
+aside ul{list-style:none;margin:0;padding-left:.9rem}aside details>ul{padding-left:0}
+aside li a{display:flex;justify-content:space-between;gap:.5rem;padding:.2rem .6rem;border-radius:8px;color:var(--ink)}
+aside li a:hover{background:var(--fill);text-decoration:none}aside li a.on{background:var(--tint);color:var(--accent);font-weight:600}
+aside .n{color:var(--muted);font-size:.85em;font-weight:400;font-variant-numeric:tabular-nums}
+aside .extra{border-top:1px solid var(--line);margin-top:.8rem;padding-top:.6rem}
+main{flex:1;padding:1.2rem 1.6rem 3rem;min-width:0}
+/* text */
+h1{font-size:1.6rem;line-height:1.2;letter-spacing:-.01em;margin:.2rem 0 .7rem;overflow-wrap:anywhere}h1 .muted{font-weight:400}
+h2{font-size:1.15rem;margin:0 0 .5rem}h3{font-size:1rem;margin:1.1rem 0 .3rem}
+.muted{color:var(--muted)}.error{color:var(--bad)}main p{max-width:78ch;margin:.5rem 0}main p.box{max-width:none}
+code{font-size:.9em;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;background:var(--card)}td,th{padding:.5rem .6rem;border-bottom:1px solid var(--line);text-align:left}
+th{font-size:.85em;color:var(--muted);font-weight:600}tr:last-child>td{border-bottom:0}.scroll{overflow-x:auto}
+/* surfaces */
+.box{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:1rem 1.1rem;margin:1rem 0}
+.box>:last-child{margin-bottom:0}.box>form:not(.row):not(:first-child),.box>.row+.row{margin-top:.7rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.9rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:.8rem}
+.card .who{font-weight:600;overflow-wrap:anywhere}.chips{display:flex;flex-wrap:wrap;gap:.4rem;margin:.4rem 0 1rem;align-items:center}
+.chip{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:.25rem .75rem;font-size:.9em}
+a.chip{color:var(--accent)}a.chip:hover,button.chip:hover{background:var(--fill);text-decoration:none}
+.chip.on,a.chip.on,button.chip.on:hover{background:var(--accent);color:#fff;border-color:var(--accent)}
 .crumbs{font-size:.9em;margin-bottom:.3rem}.row{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center}
-label{display:block;font-size:.85em;color:var(--muted);margin-top:.5rem}
-input[type=text],textarea,select{width:100%;padding:.4rem .55rem;border:1px solid var(--line);border-radius:6px;font:inherit}
-button{padding:.4rem .9rem;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:6px;cursor:pointer;font:inherit}
-button.ghost{background:#fff;color:var(--accent)}
-.status{list-style:none;padding:0;margin:.2rem 0 1rem}.status li{margin:.25rem 0;padding-left:1.3rem;position:relative}
+summary{cursor:pointer}details.quiet>summary{color:var(--accent);width:fit-content}
+/* a post in a grid: picture first, edge to edge */
+.post{position:relative;display:flex;flex-direction:column;padding:0;overflow:hidden}
+.post .pic{display:block;width:100%;aspect-ratio:1;object-fit:cover;background:var(--fill)}
+.post .in{padding:.7rem .8rem .8rem;display:flex;flex-direction:column;gap:.15rem;flex:1}
+.post .who a{color:var(--ink)}.post .muted{font-size:.88em}
+.post .sum{font-size:.92em;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.post .chips{margin:.45rem 0 .1rem;gap:.3rem}.post .chips .chip{padding:.15rem .6rem;font-size:.82em}
+.post .end:not(.row){display:flex;justify-content:space-between;gap:.6rem}.post .end{margin-top:auto;padding-top:.4rem;font-size:.9em}
+.post .pickme{position:absolute;top:.5rem;left:.5rem;margin:0;padding:.35rem;line-height:0;border-radius:8px;background:rgba(255,255,255,.92);cursor:pointer;z-index:1}
+.post .pickme input{width:20px;height:20px;margin:0;accent-color:var(--accent)}.post:has(.pickme input:checked){outline:3px solid var(--accent)}
+/* what a press did, with Undo; and the "Move to…" picker */
+#bar{position:fixed;left:50%;bottom:1.2rem;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:.8rem;max-width:min(92vw,46rem);padding:.6rem .7rem .6rem 1.1rem;border-radius:12px;background:#1c1f26;color:#fff;box-shadow:0 6px 24px rgba(0,0,0,.28)}
+body:has(#sel.any) #bar{bottom:5.2rem}#bar.bad{background:#8c0019}#bar button{background:transparent;border-color:transparent;color:#fff;padding:.25rem .6rem}#bar #bar-undo{color:#8ec5ff;font-weight:600}#bar.bad #bar-undo{color:#fff}
+#picker{width:min(30rem,94vw);border:0;border-radius:16px;padding:1.1rem;margin-top:12vh;color:var(--ink);box-shadow:0 18px 60px rgba(0,0,0,.35)}#picker::backdrop{background:rgba(20,22,28,.4)}
+#picker input{width:100%;padding:.6rem .8rem;border:1px solid #c5c8cf;border-radius:10px;font:inherit}#picker p{margin:.6rem 0 0;font-size:.85em}
+#picker ul{list-style:none;margin:.6rem 0 0;padding:0;max-height:46vh;overflow:auto}#picker li{padding:.4rem .7rem;border-radius:8px;display:flex;gap:.6rem;align-items:baseline;justify-content:space-between}
+#picker li[role=option]{cursor:pointer}#picker li[role=option]:hover{background:var(--fill)}#picker li[aria-selected=true]{background:var(--tint);color:var(--accent)}#picker li .muted{font-size:.85em;text-align:right}
+kbd{font:600 .8em ui-monospace,Consolas,monospace;background:rgba(0,0,0,.08);border-radius:4px;padding:.05rem .35rem}
+/* forms */
+label{display:block;font-size:.88em;color:var(--muted);margin-top:.5rem}
+label:has(>input[type=checkbox]),label:has(>input[type=radio]){color:var(--ink);font-size:1em}
+input[type=checkbox],input[type=radio]{accent-color:var(--accent);width:1.05em;height:1.05em;vertical-align:-.15em}
+input[type=text],input[type=password],input[type=number],main input[type=search],textarea,select{width:100%;padding:.45rem .6rem;border:1px solid #c5c8cf;border-radius:8px;font:inherit;color:var(--ink);background:var(--card)}
+button{padding:.45rem .95rem;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:8px;cursor:pointer;font:inherit}
+button:hover{filter:brightness(.94)}
+button.link{border:0;background:none;color:var(--accent);padding:0}button.link:hover{text-decoration:underline;filter:none}button.ghost{background:var(--card);color:var(--accent);border-color:#c5c8cf}
+fieldset{border:0;margin:0;padding:0}legend{font-weight:600;padding:0}
+.status{list-style:none;padding:0;margin:.2rem 0 1rem}.status li{margin:.3rem 0;padding-left:1.3rem;position:relative}
 .status li::before{content:"";position:absolute;left:.2rem;top:.45em;width:.6rem;height:.6rem;border-radius:50%;background:#c4c9d0}
-.status li.ok::before{background:#1a7f37}.status li.bad::before{background:#b00020}.status li.bad{color:#b00020}
-.mark{font-size:.8em;margin-left:.3rem}.mark.confirmed{color:#1a7f37}.mark.guessed{color:var(--muted);border-bottom:1px dotted var(--muted)}
-.progress{height:.9rem;background:#e8eaee;border-radius:999px;overflow:hidden;margin:.3rem 0 .4rem}
+.status li.ok::before{background:var(--ok)}.status li.bad::before{background:var(--bad)}.status li.bad{color:var(--bad);font-weight:600}
+.mark{font-size:.8em;margin-left:.3rem}.mark.confirmed{color:var(--ok)}.mark.guessed{color:var(--muted);border-bottom:1px dotted var(--muted)}
+.progress{height:.7rem;background:var(--fill);border-radius:999px;overflow:hidden;margin:.3rem 0 .4rem}
 .progress .fill{height:100%;background:var(--accent);transition:width .6s ease}
-.two{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:0 1rem}
+.two{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));gap:0 1rem}
+@media (max-width:860px){.wrap{display:block}aside{position:static;width:auto;max-height:none;padding:.4rem 1rem;border-bottom:1px solid var(--line)}
+header .brand{width:auto}header form{order:3;flex-basis:100%;max-width:none}main{padding:1rem 1.6rem 3rem}}
+@media (max-width:480px){.row>form,.row>form.row{max-width:100%}.row input[type=text],.row select{max-width:100%}}
+@media (prefers-reduced-motion:reduce){.progress .fill{transition:none}}
 </style></head><body>
 <header><a class="brand" href="/">Saved posts</a>
-<form action="/search"><input type="search" name="q" value="{{ q or '' }}" placeholder="Search notes, places, captions…"></form>
-<a href="/inbox">To sort ({{ inbox }})</a> <a href="/needs-a-look">Needs a look ({{ look_count }})</a> <a href="/duplicates">Duplicates ({{ dup_count }})</a> <a href="/stats">Stats</a> <a href="/settings">Settings</a></header>
-<div class="wrap"><aside>
-{% macro tree_nodes(nodes) %}<ul>{% for n in nodes %}<li><a href="/collections/{{ n.id }}">{{ n.name }}</a> <span class="n">{{ n.count }}</span>
+<form action="/search" role="search"><input type="search" name="q" value="{{ q or '' }}" placeholder="Search notes, places, captions…" aria-label="Search"></form>
+{% set at = request.url.path %}{% macro tab(href, text, more=()) %}<a href="{{ href }}"{% if at == href or at.startswith(more or "~") %} class="on" aria-current="page"{% endif %}>{{ text }}</a>{% endmacro %}
+<nav aria-label="Pages">{{ tab("/inbox", "To sort (%s)" % inbox, ("/inbox", "/sort")) }}{{ tab("/needs-a-look", "Needs a look (%s)" % look_count) }}{{ tab("/duplicates", "Duplicates (%s)" % dup_count) }}{{ tab("/settings", "Settings") }}</nav>
+{% set now = doing_now() %}<a id="running" href="/#understand" title="What the sorter is doing right now"{% if not now %} hidden{% endif %}><span id="running-text">{{ now }}</span></a></header>
+<div class="wrap"><aside><details id="boxlist" open><summary>Boxes</summary>
+{% macro tree_nodes(nodes) %}<ul>{% for n in nodes %}{% set here = at == "/collections/%s" % n.id %}<li><a href="/collections/{{ n.id }}" data-box="{{ n.id }}"{% if here %} class="on" aria-current="page"{% endif %}><span>{{ n.name }}</span> <span class="n">{{ n.count }}</span></a>
 {% if n.children %}{{ tree_nodes(n.children) }}{% endif %}</li>{% endfor %}</ul>{% endmacro %}
 {% if tree %}{{ tree_nodes(tree) }}{% else %}<p class="muted">No boxes yet.</p>{% endif %}
+<ul class="extra">{% for href, text in (("/changes", "Recent changes"), ("/still-want", "Still want it?"), ("/spot-check", "Spot check"), ("/stats", "Stats")) %}<li><a href="{{ href }}"{% if at == href %} class="on" aria-current="page"{% endif %}>{{ text }}</a></li>{% endfor %}</ul></details>
+<script>if(innerWidth<=860)document.getElementById("boxlist").open=false</script>
 </aside><main>{% block body %}{% endblock %}</main></div>
+<script>
+// Panels marked data-keep stay open after a press reloads the page; a #link opens the panel it points at.
+document.querySelectorAll("details[data-keep]").forEach(d=>{const k="open:"+location.pathname+"#"+d.id;
+try{if(sessionStorage.getItem(k))d.open=true}catch(e){}
+d.addEventListener("toggle",()=>{try{d.open?sessionStorage.setItem(k,"1"):sessionStorage.removeItem(k)}catch(e){}})});
+const openHash=()=>{const d=location.hash.length>1&&document.getElementById(location.hash.slice(1));if(d&&d.tagName==="DETAILS"){d.open=true;d.scrollIntoView()}};
+addEventListener("hashchange",openHash);openHash();
+</script>
+{% include "_act.html" %}
 </body></html>

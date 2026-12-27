@@ -267,3 +267,97 @@ def test_push_reports_google_refusal(lib):
 def test_background_does_nothing_until_set_up(lib):
     assert RD.start_background(config.data_dir()) is False
     assert RD.status(config.data_dir())["set_up"] is False
+
+
+# -- recipes in a box with no type, merges, and the "write every recipe" button (2026-12-21) --------------------
+
+def _read_as(conn, pid, stype="recipes"):
+    conn.execute("INSERT OR REPLACE INTO analysis (post_id, status, suggested_type) VALUES (?, 'done', ?)",
+                 (pid, stype))
+    conn.commit()
+
+
+def test_read_as_recipe_in_a_box_with_no_type_keeps_its_file(lib):
+    conn, ids, box, folder = lib
+    cooking = D.create_box(conn, "Recipes and cooking")  # like an Instagram collection: no type
+    pid = ids["ABC123"]
+    save_card(conn, pid, fields={"title": "Soup"})
+    _read_as(conn, pid)
+    D.add_to_box(conn, pid, cooking)
+    assert files(folder) == ["soup-ABC123.md"]
+    assert RC.refresh_all(conn)["written"] == 1 and files(folder) == ["soup-ABC123.md"]
+
+
+def test_read_as_recipe_but_filed_as_something_else_is_not_a_recipe(lib):
+    conn, ids, box, folder = lib
+    places = D.create_box(conn, "Trattorie", "places")
+    pid = ids["ABC123"]
+    save_card(conn, pid, fields={"title": "Trattoria da Mario"})
+    _read_as(conn, pid)
+    D.add_to_box(conn, pid, places)
+    assert files(folder) == [] and RC.refresh_all(conn)["written"] == 0
+
+
+@pytest.mark.parametrize("how", ["leave_alone", "hidden"])
+def test_read_as_recipe_in_a_leave_alone_or_hidden_box_without_type_is_never_written(lib, how):
+    conn, ids, box, folder = lib
+    shut = D.create_box(conn, "Kitchen inspo")
+    if how == "leave_alone":
+        D.set_leave_alone(conn, shut, True)
+    else:
+        BS.hide_box(conn, shut)
+    pid = ids["ABC123"]
+    save_card(conn, pid, fields={"title": "Secret pie"})
+    _read_as(conn, pid)
+    D.add_to_box(conn, pid, shut)
+    assert files(folder) == [] and RC.refresh_all(conn)["written"] == 0
+
+
+def test_merging_food_and_recipes_into_a_box_with_no_type_keeps_every_recipe(lib):
+    from sorter import box_merge as BM, bulk as BK
+    conn, ids, box, folder = lib
+    cooking = D.create_box(conn, "Recipes and cooking")
+    for code in ("ABC123", "DEF456"):
+        save_card(conn, ids[code], fields={"title": f"Dish {code}"})
+        D.add_to_box(conn, ids[code], box)  # filed into Food and recipes, not read as recipes
+    assert len(files(folder)) == 2
+    BM.merge(conn, cooking, box, backup=False)
+    assert D.get_collection(conn, cooking)["type"] == "recipes"  # the kept box takes the type
+    assert RC.refresh_all(conn)["written"] == 2 and len(files(folder)) == 2
+    batch = conn.execute("SELECT id FROM batches WHERE kind = 'merge_boxes'").fetchone()["id"]
+    BK.undo(conn, batch, backup=False)
+    assert D.get_collection(conn, cooking)["type"] == "none" and D.get_collection(conn, box)["type"] == "recipes"
+
+
+def test_settings_button_writes_every_recipe_and_the_doc(lib, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from sorter import settings as ST
+    from sorter.web import create_app
+    conn, ids, box, folder = lib
+    cooking = D.create_box(conn, "Recipes and cooking")
+    for code in ("ABC123", "DEF456"):
+        save_card(conn, ids[code], fields={"title": f"Dish {code}"})
+        _read_as(conn, ids[code])
+        D.add_to_box(conn, ids[code], cooking)
+    for p in folder.glob("*.md"):
+        p.unlink()  # as on the PC: the files were removed by the old rule
+    c = TestClient(create_app(tmp_path / "lib.db", auto_understand=False), base_url="http://127.0.0.1:8765")
+    page = c.get("/settings").text
+    assert "Write every recipe into the Doc now" in page and 'formaction="/settings/recipes/doc"' in page
+    for p in folder.glob("*.md"):
+        p.unlink()  # app start writes them again; take them away to test the button alone
+    o = {"origin": "http://127.0.0.1:8765"}
+    r = c.post("/settings/recipes/doc", headers=o, follow_redirects=False)
+    assert r.status_code == 303 and "not%20set%20up" in r.headers["location"] and len(files(folder)) == 2
+    ST.save(config.data_dir(), recipes_doc_id="doc1")
+    RD.token_path(config.data_dir()).write_text("{}", encoding="utf-8")
+    s = FakeSession()
+    monkeypatch.setattr(RD, "_session", lambda data_dir: s)
+    r = c.post("/settings/recipes/doc", headers=o, follow_redirects=False)
+    assert r.status_code == 303 and "holds%202%20recipes" in r.headers["location"]
+    text = [x for x in s.calls if x[0] == "post"][0][2]["requests"][0]["insertText"]["text"]
+    assert "Dish ABC123" in text and "Dish DEF456" in text
+
+
+def test_doc_follows_quickly():
+    assert RD.WAIT <= 10

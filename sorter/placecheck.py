@@ -320,6 +320,14 @@ def check_post(conn: sqlite3.Connection, pid: int, *, lock=None, checker=None,
             if not str(f.get("lat") or "").strip() and not str(f.get("lon") or "").strip():
                 save_card(conn, pid, fields={**f, "lat": res["lat"], "lon": res["lon"]},
                           sources={"lat": "confirmed", "lon": "confirmed"})
+        if res["status"] == "confirmed" and str(res.get("found_address") or "").strip():
+            f = get_card(conn, pid)["fields"]
+            if not str(f.get("address") or "").strip():  # an empty address is filled; one you typed never changes
+                save_card(conn, pid, fields={**f, "address": res["found_address"].strip()},
+                          sources={"address": "confirmed"})
+                with conn:  # the check already covers this address: no second look-up for it
+                    conn.execute("UPDATE place_checks SET query = ? WHERE post_id = ?",
+                                 (query_of(get_card(conn, pid)["fields"]), pid))
         from . import checks
         checks.after_place_check(conn, pid, res["status"])
     return {**res, "post_id": pid}

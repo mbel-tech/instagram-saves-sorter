@@ -11,6 +11,8 @@ igdb_client_secret  that app's Client Secret (or IGDB_CLIENT_SECRET)
 recipes_dir      where each recipe's .md file goes; empty means data_dir/recipes
 browser          whose Instagram login to read: firefox (default), chrome, safari, edge or brave (or SORTER_BROWSER)
 recipes_doc_id   the Recipes Google Doc the sorter keeps up to date (set by `py -m sorter recipes-doc setup`)
+auto_publish_hours  publish to the phone by itself this often, when new posts were filed (2 by default, 0 = off)
+instagram_login  true: the sorter may read Instagram with your browser's login; false (default): it never does
 """
 from __future__ import annotations
 
@@ -19,8 +21,9 @@ import os
 from pathlib import Path
 
 DEFAULTS = {"backup_dir": "", "price_input": 0.10, "price_output": 0.50, "price_search": 0.01,
-            "tmdb_api_key": "", "tmdb_region": "IT", "igdb_client_id": "", "igdb_client_secret": "", "recipes_dir": "", "recipes_doc_id": ""}
-NUMBERS = ("price_input", "price_output", "price_search")
+            "tmdb_api_key": "", "tmdb_region": "IT", "igdb_client_id": "", "igdb_client_secret": "", "recipes_dir": "", "recipes_doc_id": "",
+            "auto_publish_hours": 2.0, "instagram_login": False}
+NUMBERS = ("price_input", "price_output", "price_search", "auto_publish_hours")
 
 
 def _path(data_dir: Path) -> Path:
@@ -55,6 +58,16 @@ def save(data_dir: Path, **changes) -> dict:
     tmp.write_text(json.dumps(st, indent=2), encoding="utf-8")
     os.replace(tmp, p)
     return load(data_dir)
+
+
+def login_on(data_dir: Path) -> bool:
+    """May the sorter use your Instagram login? Only when Settings says so (SORTER_INSTAGRAM_LOGIN=1 or 0 wins)."""
+    env = os.environ.get("SORTER_INSTAGRAM_LOGIN")
+    return env == "1" if env in ("0", "1") else load(data_dir).get("instagram_login") is True
+
+
+LOGIN_OFF = ("Reading Instagram with your login is off, so the sorter asked Instagram nothing. "
+             "You can turn it on in Settings.")
 
 
 def tmdb_key(data_dir: Path) -> str:

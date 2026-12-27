@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from sorter import db as D, pipeline as P
@@ -143,7 +144,7 @@ def test_only_suggested_type_fields_and_tags_once(tmp_path, export_data):
     assert conn.execute("SELECT suggested_box FROM analysis WHERE post_id = ?", (pid,)).fetchone()[0] == ""
 
 
-def test_thumbnail_failure_does_not_fail_post(tmp_path, export_data, monkeypatch):
+def test_thumbnail_failure_does_not_faexample_news(tmp_path, export_data, monkeypatch):
     conn, pid = lib(tmp_path, export_data)
     from sorter import fetch as F
     monkeypatch.setattr(F, "make_thumb", lambda *a, **k: (_ for _ in ()).throw(PermissionError("in use")))
@@ -242,3 +243,53 @@ def test_instagram_gap_is_counted_apart_from_the_download():
 def test_time_line_never_fails_on_empty_steps(caplog):
     lines = _logged(caplog, lambda: P.log_times("ABC", {}))
     assert "times ABC: nothing, total 0.0 s" in lines
+
+
+def _big_stages(tmp_path, size, video=False):
+    """Stages whose one picture has the given size: a photo post, or a reel read without the login (no cover)."""
+    st = stages(tmp_path, EX, video=video, comments=COMMENTS)  # with comments: nothing more is asked
+    inner = st.fetch
+
+    def fetch(code, url, dest):
+        got = inner(code, url, dest)
+        Image.new("RGB", size, "green").save(got.images[0])
+        if video:
+            got.images, got.thumb_src = [], None
+        return got
+    st.fetch = fetch
+    st.keyframes = lambda v: [Image.new("RGB", size)]
+    return st
+
+
+def test_a_bigger_copy_of_the_picture_is_kept_beside_the_thumbnail(tmp_path, export_data):
+    conn, pid = lib(tmp_path, export_data)
+    assert P.understand_post(conn, pid, _big_stages(tmp_path, (1440, 1800)))["ok"]
+    with Image.open(tmp_path / "big" / "GHI789.webp") as big, Image.open(tmp_path / "thumbs" / "GHI789.webp") as small:
+        assert big.size == (1080, 1350) and small.size == (320, 400)
+
+
+def test_a_reel_without_a_cover_keeps_its_first_frame_and_is_never_enlarged(tmp_path, export_data):
+    conn, pid = lib(tmp_path, export_data)
+    assert P.understand_post(conn, pid, _big_stages(tmp_path, (720, 1280), video=True))["ok"]
+    with Image.open(tmp_path / "big" / "GHI789.webp") as big:
+        assert big.size == (720, 1280)
+
+
+def test_a_bigger_copy_that_cannot_be_saved_never_fails_the_post(tmp_path, export_data):
+    conn, pid = lib(tmp_path, export_data)
+    (tmp_path / "big").write_text("a file where the folder should be")
+    assert P.understand_post(conn, pid, _big_stages(tmp_path, (1440, 1800)))["ok"]
+    assert (tmp_path / "thumbs" / "GHI789.webp").exists()
+
+
+@pytest.mark.parametrize("switch", [D.set_leave_alone, D.set_hidden])
+def test_no_bigger_copy_of_a_post_that_is_also_in_a_closed_box(tmp_path, export_data, switch):
+    """Such a post can still be read for its other box, but it never gets into the scrapbook."""
+    conn, pid = lib(tmp_path, export_data)
+    boxes = {b["name"]: b["id"] for b in D.list_collections(conn)}
+    open_box, closed = boxes["Workouts"], next(i for n, i in boxes.items() if n != "Workouts")
+    D.add_to_box(conn, pid, open_box)
+    D.add_to_box(conn, pid, closed)
+    switch(conn, closed, True)
+    assert P.understand_post(conn, pid, _big_stages(tmp_path, (1440, 1800)))["ok"]
+    assert (tmp_path / "thumbs" / "GHI789.webp").exists() and not (tmp_path / "big").exists()

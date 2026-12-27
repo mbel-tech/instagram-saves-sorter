@@ -1,6 +1,8 @@
 """Recipes as files: each post read as a recipe gets its own .md file in an export folder.
 
 The folder is %LOCALAPPDATA%\\instagram-sorter\\recipes unless Settings names another one (any synced folder works).
+A post counts as a recipe when it is in a box of type recipes, or when it was read as a recipe and is in no box of
+another kind (a box with no type does not count against it).
 A file is rewritten whenever its recipe is read, edited or moved, and removed when the post stops being a recipe.
 Posts in a hidden or Leave alone box are never written out, even when they look like recipes.
 The Google Doc "Recipes" (recipes_doc.py) is built from these files, so the folder is the one source for both.
@@ -148,10 +150,16 @@ def private_posts(conn: sqlite3.Connection) -> set[int]:
 
 
 def _maybe(conn: sqlite3.Connection, pid: int) -> bool:
-    """Cheap first look: in a recipes box, or read as a recipe while still in To sort."""
-    boxes = D.boxes_for_post(conn, pid)
-    if boxes:
-        return any(D.effective_type(conn, b["id"]) == KIND for b in boxes)
+    """Cheap first look: in a recipes box, or read as a recipe and in no box of another kind.
+
+    "Another kind" means a box whose type (its own, or from a box above it) is set and is not recipes. A box with no
+    type, like an Instagram collection "Recipes and cooking", does not stop a recipe from counting: before
+    2026-12-21 it did, so recipes filed or merged into such a box vanished from the files and the Doc."""
+    types = {D.effective_type(conn, b["id"]) for b in D.boxes_for_post(conn, pid)}
+    if KIND in types:
+        return True
+    if types - {"none"}:
+        return False  # filed as a place, a shop, ...: you decided it is not a recipe
     a = conn.execute("SELECT suggested_type FROM analysis WHERE post_id = ? AND status = 'done'", (pid,)).fetchone()
     return bool(a and a[0] == KIND)
 

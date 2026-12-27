@@ -199,3 +199,105 @@ def test_meal_crop_ignores_recipe_boxes_that_are_left_alone(tmp_path, export_dat
     D.add_to_box(conn, ids["ABC123"], box)
     import contextlib
     assert P._in_recipes(conn, ids["ABC123"], contextlib.nullcontext()) is False
+
+
+def _films_and_places(conn, ids):
+    films, places = D.create_box(conn, "Films", "films_tv"), D.create_box(conn, "Trips", "places")
+    D.add_to_box(conn, ids["ABC123"], places)
+    save_card(conn, ids["ABC123"], fields={"name": "Tower", "city": "Oslo", "lat": 59.9, "lon": 10.7})
+    for sc in ("DEF456", "GHI789"):
+        D.add_to_box(conn, ids[sc], films)
+        save_card(conn, ids[sc], fields={"title": sc})
+        with conn:
+            conn.execute("INSERT INTO identities (post_id, source, ref) VALUES (?, 'wikidata', 'Q1')", (ids[sc],))
+
+
+def _save(url, out):
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(b"RIFF")
+    return True
+
+
+def test_a_busy_service_rests_only_its_own_kind_of_post(tmp_path, export_data):
+    import urllib.error
+    conn, ids = lib(tmp_path, export_data)
+    _films_and_places(conn, ids)
+    with conn:  # the place comes first
+        conn.execute("UPDATE posts SET saved_at = 9999999999 WHERE id = ?", (ids["ABC123"],))
+    busy = [True]
+
+    def get(url, params):
+        if params.get("action") == "wbsearchentities":
+            if busy[0]:
+                raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+            return {"search": []}
+        return {"entities": {"Q1": {"claims": {"P18": [{"mainsnak": {"datavalue": {"value": "a.jpg"}}}]}}}}
+    r = PX.fetch_all(conn, data_dir=tmp_path, get=get, download=_save)
+    assert r["saved"] == 2 and "places" in r["error"] and "429" in r["error"]
+    busy[0] = False
+    r = PX.fetch_all(conn, data_dir=tmp_path, get=get, download=_save)
+    assert r["tried"] == 1 and r["error"] == ""  # the place was not marked as tried while the service was busy
+
+
+def test_a_post_that_always_fails_does_not_block_the_ones_behind_it(tmp_path, export_data):
+    conn, ids = lib(tmp_path, export_data)
+    _films_and_places(conn, ids)
+    first = max(("DEF456", "GHI789"), key=lambda sc: conn.execute(
+        "SELECT saved_at FROM posts WHERE id = ?", (ids[sc],)).fetchone()[0])
+    good = {"entities": {"Q1": {"claims": {"P18": [{"mainsnak": {"datavalue": {"value": "a.jpg"}}}]}}}}
+
+    def download(url, out):
+        if out.stem == first:
+            raise TimeoutError("timed out")
+        return _save(url, out)
+    failed = set()
+
+    def get(url, params):
+        return {"search": []} if params.get("action") == "wbsearchentities" else good
+    assert PX.fetch_all(conn, data_dir=tmp_path, get=get, download=download, failed=failed)["saved"] == 0
+    assert failed == {ids[first]}
+    r = PX.fetch_all(conn, data_dir=tmp_path, get=get, download=download, failed=failed)
+    assert r["saved"] == 1 and "timed out" in r["error"]
+
+
+def test_covers_keep_coming_while_the_app_is_open(tmp_path):
+    results = [{"saved": 1, "tried": 5, "error": "places: 429"}, {"saved": 0, "tried": 0, "error": "places: 429"},
+               {"saved": 0, "tried": 0, "error": "places: 429"}, {"saved": 3, "tried": 3, "error": ""},
+               RuntimeError("database is locked"), {"saved": 0, "tried": 0, "error": ""}]
+    waits, seen = [], []
+
+    def fetch(conn, **kw):
+        seen.append(id(kw["failed"]))
+        r = results.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+    PX.keep_fetching(None, data_dir=tmp_path, fetch=fetch, sleep=waits.append, should_stop=lambda: not results)
+    m = 60
+    assert waits == [2 * m, 4 * m, 8 * m, 30 * m, 16 * m, 30 * m]
+    assert len(set(seen)) == 1  # the same memory of failed posts every pass
+
+
+def test_book_cover_by_title_when_the_catalogue_never_matched_it(tmp_path, export_data):
+    docs = [{"title": "The Hobbit", "author_name": ["J.R.R. Tolkien"], "cover_i": 77},
+            {"title": "Hobbit: a guide", "author_name": ["X"], "cover_i": 5}]
+    assert PX.book_cover_by_title("Hobbit", "", lambda u, p: {"docs": docs}).endswith("/77-M.jpg")
+    two = docs + [{"title": "The Hobbit", "author_name": ["Someone Else"], "cover_i": 9}]
+    assert PX.book_cover_by_title("The Hobbit", "", lambda u, p: {"docs": two}) is None
+    assert PX.book_cover_by_title("Dune", "", lambda u, p: {"docs": docs}) is None
+
+    conn, ids = lib(tmp_path, export_data)
+    books, alone, hidden = (D.create_box(conn, n, "books") for n in ("Books", "Inspo", "Private"))
+    D.set_leave_alone(conn, alone, True)
+    D.set_hidden(conn, hidden, True)
+    for sc, b in (("ABC123", books), ("DEF456", alone), ("GHI789", hidden)):
+        D.add_to_box(conn, ids[sc], b)
+        save_card(conn, ids[sc], fields={"title": "The Hobbit", "writer": "Tolkien"})
+    asked = []
+
+    def get(url, params):
+        asked.append(params)
+        return {"docs": docs}
+    assert PX.fetch_all(conn, data_dir=tmp_path, get=get, download=_save)["saved"] == 1
+    assert len(asked) == 1 and asked[0]["author"] == "Tolkien"  # Leave alone and hidden boxes were never looked up
+    assert (tmp_path / "pics" / "ABC123.webp").is_file()

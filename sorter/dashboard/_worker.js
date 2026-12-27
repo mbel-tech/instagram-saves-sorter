@@ -2,7 +2,8 @@
 // Everything else is the static dashboard, served as before. The whole site, this included, is behind
 // Cloudflare Access, so only you reach it. A tap is stored in the key's metadata (one list call reads them all)
 // and expires after 30 days if the PC never collects it.
-const KINDS = new Set(["status", "keep", "letgo", "wrong", "right", "ignore", "file", "sortignore", "sortskip"]);
+const KINDS = new Set(["status", "keep", "letgo", "wrong", "right", "ignore", "file", "sortignore", "sortskip",
+  "scrap"]);
 const MAX_TAPS = 50;          // per request
 const KEEP_SECONDS = 30 * 24 * 3600;
 

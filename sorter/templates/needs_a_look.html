@@ -1,31 +1,83 @@
 {% extends "base.html" %}
+{% block head %}<style>
+.doubt{border-top:1px solid var(--line);padding:.9rem 0;align-items:flex-start;gap:.9rem}.doubt:last-child{padding-bottom:0}.why{margin:.1rem 0;font-weight:600}
+.partly{color:#14602a;font-weight:600}.doubt:has(.waiting,.partly){box-shadow:inset 5px 0 0 #1a7f37;padding-left:.9rem}
+.doubt>div>.row>form.row{width:auto}
+details.box>summary{margin-bottom:.4rem}details.box:not([open])>summary{margin-bottom:0}
+</style>{% endblock %}
 {% block body %}
-<h1>Needs a look ({{ look_count }})</h1>
+<h1>Needs a look <span class="muted">({{ look_count }})</span></h1>
 <p class="muted">Things the sorter isn't sure about. <strong>It's right</strong> keeps the card as it is (the field becomes yours, so nothing automatic changes it). <strong>Ignore</strong> hides the doubt until what it was about changes.</p>
+{% if message %}<p class="box" role="status">{{ message }}</p>{% endif %}
+{% if names or groups %}{% set hint = "Answer as many as you like. Nothing changes until you press Apply." %}{% include "_queue.html" %}{% endif %}
+{% set st = scan.status %}
+{% if names or groups|length > 1 %}<div class="chips" aria-label="Jump to">{% if names %}<a class="chip" href="#names">Same name, different spellings ({{ names|length }})</a>{% endif %}{% for g in groups %}<a class="chip" href="#{{ g.check }}">{{ g.title }} ({{ g.flags|length }})</a>{% endfor %}</div>{% endif %}
 {% if running %}<p class="box">Checking your posts for the first time. Reload in a minute.</p>
 {% elif first_counts and first_counts.error %}<p class="box error">The first check stopped: {{ first_counts.error }}</p>{% endif %}
 {% if names %}<details class="box" id="names" open><summary><strong>Same name, different spellings ({{ names|length }})</strong></summary>
-<p class="muted">Use one spelling for all of them: the cards are changed in one go (undo under <a href="/changes">Changes</a>), and later reads use it too.</p>
+<p class="muted">Use one spelling for all of them: the cards are changed in one go (undo under <a href="/changes">Recent changes</a>), and later reads use it too.</p>
 {% for n in names %}<div class="row" style="border-top:1px solid var(--line);padding:.5rem 0"><span>{{ n.label }}: {% for v, c in n.variants %}<strong>{{ v }}</strong> ({{ c }}){% if not loop.last %}, {% endif %}{% endfor %}</span>
-{% for v, c in n.variants %}<form method="post" action="/tidy/{{ n.id }}/use"><input type="hidden" name="value" value="{{ v }}"><button{% if not loop.first %} class="ghost"{% endif %}>Use "{{ v }}" for all</button></form>{% endfor %}
-<form method="post" action="/tidy/{{ n.id }}/decline"><button class="ghost">Not the same</button></form></div>{% endfor %}</details>{% endif %}
+<span class="row" data-item="n:{{ n.field }}:{{ n.key }}" data-field="{{ n.field }}" data-key="{{ n.key }}" data-names="{% for v, c in n.variants %}{{ v }}{% if not loop.last %}, {% endif %}{% endfor %}">{% for v, c in n.variants %}<form method="post" action="/tidy/{{ n.id }}/use"><input type="hidden" name="value" value="{{ v }}"><button{% if not loop.first %} class="ghost"{% endif %}>Use "{{ v }}" for all</button></form>{% endfor %}
+<form method="post" action="/tidy/{{ n.id }}/decline"><button class="ghost">Not the same</button></form></span></div>{% endfor %}</details>{% endif %}
 {% for g in groups %}
-<details class="box" {% if not g.collapsed %}open{% endif %}><summary><strong>{{ g.title }} ({{ g.flags|length }})</strong>
-<form method="post" action="/needs-a-look/ignore-all" style="display:inline;margin-left:1rem" onsubmit="return confirm('Ignore all {{ g.flags|length }} of these?')"><input type="hidden" name="check" value="{{ g.check }}"><button class="ghost">Ignore all of these</button></form></summary>
+<details class="box" id="{{ g.check }}" {% if not g.collapsed or show == g.check %}open{% endif %}><summary><strong>{{ g.title }} ({{ g.flags|length }})</strong>
+<span data-item="fa:{{ g.check }}" data-title="{{ g.title }}" data-flags="{{ g.flags|map(attribute='id')|list|tojson }}" style="display:inline-block;margin-left:1rem"><form method="post" action="/needs-a-look/ignore-all" style="display:inline" onsubmit="return confirm('Ignore all {{ g.flags|length }} of these?')"><input type="hidden" name="check" value="{{ g.check }}"><button class="ghost">Ignore all of these</button></form></span></summary>
 {% for f in g.flags[:300] %}
-<div class="row" style="border-top:1px solid var(--line);padding:.6rem 0;align-items:flex-start">
-{% if thumb(f.shortcode) %}<a href="/posts/{{ f.post_id }}"><img src="{{ thumb(f.shortcode) }}" alt="" width="72" height="72" style="object-fit:cover;border-radius:6px"></a>{% endif %}
+<div class="row doubt">
+{% if thumb(f.shortcode) %}<a href="/posts/{{ f.post_id }}"><img src="{{ thumb(f.shortcode) }}" alt="" width="88" height="88" style="object-fit:cover;border-radius:8px"></a>{% endif %}
 <div style="flex:1;min-width:220px"><a href="/posts/{{ f.post_id }}"><strong>{{ f.author or "post" }}</strong></a> <span class="muted">{{ f.summary[:120] }}</span>
-<div>{{ f.message }}</div>
+<div class="why">{{ f.message }}</div>
 {% if f.detail.url %}<div class="muted"><a href="{{ f.detail.url }}" target="_blank" rel="noopener noreferrer">Source</a></div>{% endif %}
-<div class="row" style="margin-top:.4rem">
+<div class="row" style="margin-top:.4rem" data-item="f:{{ f.id }}" data-flag="{{ f.id }}" data-sig="{{ f.sig }}" data-who="{{ f.author or 'this post' }}" data-title="{{ g.title }}">
 {% include "_flag_buttons.html" %}
 {% if f.field %}<form method="post" action="/flags/{{ f.id }}/fix" class="row"><input type="text" name="value" placeholder="Fix: type the right {{ f.detail.label or f.field }}" style="width:16rem" aria-label="Fix {{ f.field }}"><button class="ghost">Fix</button></form>{% endif %}
 <form method="post" action="/flags/{{ f.id }}/ignore"><button class="ghost">Ignore</button></form>
+{% if f.check != "several_things" %}<form method="post" action="/posts/{{ f.post_id }}/several"><button class="ghost" title="Claude lists them from what is saved about the post: about $0.001, nothing asked of Instagram">Several things here</button></form>{% endif %}
 </div></div></div>
 {% endfor %}{% if g.flags|length > 300 %}<p class="muted">… and {{ g.flags|length - 300 }} more. Answer these first, or ignore them all.</p>{% endif %}
 </details>
 {% else %}{% if not running and not names %}<p>Nothing needs a look right now.</p>{% endif %}
 {% endfor %}
+<details class="box" id="several"{% if (st and st.running) or scan.captions or scan.reels %} open{% endif %}><summary><strong>Posts that mention several things</strong></summary>
+<p class="muted">A carousel or reel with five restaurants or three products is split on <strong>Several things in one post</strong> below: each thing goes into its own box. New reads find these by themselves. Older posts need one of these scans. Neither asks Instagram anything.</p>
+{% if st and st.running %}<p id="scanning" data-live>Scanning {{ "captions" if st.how == "captions" else "reels" }}: {{ st.done }} of {{ st.total }} done, {{ st.found }} with several things.</p>
+{% else %}{% if st %}<p class="muted">Last scan ({{ st.how }}): {{ st.done }} of {{ st.total }} read, {{ st.found }} with several things.{% if st.error %} It stopped: {{ st.error }}{% endif %}</p>{% endif %}
+<div class="row">
+{% if scan.captions %}<form method="post" action="/needs-a-look/scan/captions" onsubmit="return confirm('Scan {{ scan.captions }} captions? About ${{ '%.2f'|format(scan.cost.captions) }} of Claude credits.')"><button>1. Scan {{ scan.captions }} captions (about ${{ "%.2f"|format(scan.cost.captions) }})</button></form>{% endif %}
+{% if scan.reels %}<form method="post" action="/needs-a-look/scan/reels" onsubmit="return confirm('Scan what was said in {{ scan.reels }} reels still in To sort? About ${{ '%.2f'|format(scan.cost.reels) }} of Claude credits.')"><button{% if scan.captions %} class="ghost"{% endif %}>2. Listen to {{ scan.reels }} reels still in To sort (about ${{ "%.2f"|format(scan.cost.reels) }})</button></form>{% endif %}
+</div>
+{% if not scan.captions and not scan.reels %}<p class="muted">Every caption and every saved reel transcript has been scanned.</p>{% endif %}
+<p class="muted">Step 2 uses what was said in each reel, saved when it was first read. Best after step 1.{% if scan.unheard %} {{ scan.unheard }} reels in To sort were filed from their caption alone and were never listened to: <strong>Read again</strong> on a reel's page listens to it.{% endif %}</p>
+{% endif %}</details>
 <form method="post" action="/tidy/refresh"><button class="ghost">Look for different spellings again</button></form>
+{% if names or groups %}<script>
+// Presses wait in the queue until Apply. Three buttons still act at once: "Several things here" and the scans (Claude
+// has to answer first) and "Look for different spellings again" (it only looks).
+{const u=new URL(location);if(u.searchParams.has("message")){u.searchParams.delete("message");history.replaceState(null,"",u)}}
+const doubts=n=>n.toLocaleString("en")+(n===1?" doubt":" doubts");
+const queuedFlags=()=>new Set(load().flatMap(x=>x.do==="flags_ignore"?x.flag_ids:x.flag_id?[x.flag_id]:[]));
+onQueue=q=>{const by=new Map(q.map(x=>[x.id,x])),all=new Set(q.flatMap(x=>x.do==="flags_ignore"?x.flag_ids:[]));
+document.querySelectorAll("[data-item]").forEach(el=>{const x=by.get(el.dataset.item),old=el.querySelector(":scope > .waiting"),calm=old&&x&&old.dataset.label===x.label;
+old?.remove();el.querySelector(":scope > .partly")?.remove();
+const swept=!x&&all.has(Number(el.dataset.flag));
+for(const c of el.children)c.hidden=!!x||swept;
+if(x)el.append(mark(x,calm));
+else if(swept){const t=document.createElement("span");t.className="partly";t.textContent="✓ Queued: Ignore";el.append(t)}})};
+document.addEventListener("submit",e=>{const f=e.target,el=f.closest("[data-item]"),to=f.getAttribute("action").split("/");
+if(!el||to[1]==="posts")return;
+e.preventDefault();if(applying)return;f.onsubmit=null;
+const d=Object.fromEntries(new FormData(f)),s=el.dataset;let x;
+if(to[1]==="needs-a-look"){const gone=queuedFlags(),ids=JSON.parse(s.flags).filter(i=>!gone.has(i));
+if(!ids.length){say("All of these are already queued.");return}
+x={do:"flags_ignore",flag_ids:ids,label:`Ignore ${doubts(ids.length)}: ${s.title}`}}
+else if(to[1]==="tidy")x={field:s.field,key:s.key,...(to[3]==="use"?{do:"name_use",value:d.value,label:`Use "${d.value}" for ${s.names}`}:{do:"name_decline",label:`Not the same: ${s.names}`})};
+else{const what=to[3],b={flag_id:Number(s.flag),sig:s.sig},text=e.submitter?.textContent.trim()||f.querySelector("button").textContent.trim();
+if(what==="split"){const n=Object.entries(d).filter(([k,v])=>k.startsWith("name_")&&v.trim()).length;
+if(!n){say("Name at least one thing to split.");return}
+x={do:"split",...b,form:d,label:`Split ${s.who} into ${n}`}}
+else{if(what==="fix"&&!(d.value||"").trim()){f.elements.value.focus();return}
+const said=what==="fix"?`Use "${d.value.trim()}"`:text;x={do:"flag",answer:what,...b,...d,label:`${said} (${s.who}, ${s.title})`}}}
+enqueue({id:s.item,...x});el.querySelector(".waiting button").focus({preventScroll:true})},true);
+draw();
+</script>{% endif %}
 {% endblock %}

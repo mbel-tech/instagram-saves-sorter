@@ -30,7 +30,7 @@ DONE = {"films_tv": "watched", "books": "read", "games": "played", "podcasts": "
         "shopping": "bought", "furniture": "bought", "tattoo_artists": "done"}
 TODO_STATUS = {"films_tv": "to watch", "books": "to read", "games": "to play", "podcasts": "to listen"}
 MAX_THUMB = 60 * 1024
-MAX_GROUP_PICTURES = 8 * 1024 * 1024  # base64 picture text per box file; older posts past it show no picture
+MAX_GROUP_PICTURES = 16 * 1024 * 1024  # base64 picture text per box file (Cloudflare Pages takes 25 MB); older posts past it show none
 _FIELDS = ("city", "price", "currency", "year", "status")
 
 
@@ -42,7 +42,7 @@ def media_kind(ptype: str, kind) -> str:
     if ptype == "books":
         return "Books"
     if ptype == "games":
-        return "Games"
+        return "Videogames"
     if ptype == "podcasts":
         return "Podcasts"
     k = _fold(kind)

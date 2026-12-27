@@ -95,7 +95,7 @@ def test_home_and_drilldown(site, page):
     page.goto(url)
     page.get_by_text("Updated").wait_for()
     assert page.locator(".tile", has_text="Places").inner_text().split()[-1] == "1"
-    assert page.locator(".ev", has_text="Xmas market").count() == 1
+    assert page.get_by_role("link", name="Coming up").inner_text().split()[-1] == "2"  # not the past market
     assert page.get_by_text("Old market").count() == 0
     page.locator(".tile", has_text="Places").click()
     page.locator(".chip.box", has_text="Norway").wait_for()
@@ -134,7 +134,7 @@ def test_dark_and_light_mode(site, page):
         page.goto(url)
         page.get_by_text("Updated").wait_for()
         bg[scheme] = page.evaluate("getComputedStyle(document.body).backgroundColor")
-    assert bg == {"dark": "rgb(15, 17, 21)", "light": "rgb(244, 245, 247)"}
+    assert bg == {"dark": "rgb(0, 0, 0)", "light": "rgb(242, 242, 247)"}
 
 
 def test_maps(site, page):
@@ -143,14 +143,14 @@ def test_maps(site, page):
     page.goto(url)
     page.get_by_text("Updated").wait_for()
     page.locator(".tile", has_text="Places").click()
-    page.get_by_role("link", name="Map").click()
+    page.locator(".seg").get_by_role("link", name="Map").click()
     page.locator(".leaflet-marker-icon").first.wait_for()
     assert page.locator(".leaflet-marker-icon.pin").count() == 1
     page.locator(".leaflet-marker-icon.pin").first.click()
     page.get_by_role("link", name="Open card").wait_for()
     page.goto(url)
     page.locator(".tile", has_text="Tattoo").click()
-    page.get_by_role("link", name="Map").click()
+    page.locator(".seg").get_by_role("link", name="Map").click()
     page.locator(".leaflet-marker-icon").first.wait_for()
     page.wait_for_timeout(300)
     assert page.locator(".pin-event").count() + page.locator(".marker-cluster").count() >= 1
@@ -158,7 +158,7 @@ def test_maps(site, page):
     page.goto(url)
     page.locator(".tile", has_text="Workouts").click()
     page.locator(".row").first.wait_for()
-    assert page.get_by_role("link", name="Map").count() == 0
+    assert page.locator(".seg").get_by_role("link", name="Map").count() == 0
     assert not page.errors
 
 
@@ -172,6 +172,7 @@ def test_works_offline_after_one_visit(site, pw_browser):
         pg.get_by_text("Updated").wait_for()
         pg.evaluate("navigator.serviceWorker.ready.then(() => true)")
         pg.goto(url + f"#/card/{ids['DEF456']}")
+        pg.get_by_role("link", name="Open in Instagram").wait_for()  # the card, not Home's lists, which name it too
         pg.get_by_text("Cosy café").wait_for()
         pg.reload()  # now controlled by the service worker
         pg.get_by_text("Cosy café").wait_for()

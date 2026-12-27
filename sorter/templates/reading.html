@@ -7,7 +7,7 @@
 {% for v, n in values %}<a class="chip {% if group == field and value|lower == v|lower %}on{% endif %}" href="?group={{ field|urlencode }}&value={{ v|urlencode }}">{{ v }} ({{ n }})</a>{% endfor %}
 {% if group == field %}<a class="chip" href="?">Show all</a>{% endif %}</div>
 {% endfor %}
-<table><tr><th>Resource</th><th>Kind</th><th>Topic</th><th>Cost</th><th>Status</th><th>From</th></tr>
+<div class="box scroll" style="padding:.3rem .5rem"><table><tr><th>Resource</th><th>Kind</th><th>Topic</th><th>Cost</th><th>Status</th><th>From</th></tr>
 {% for it in items %}
 <tr><td>{% if it.link %}<a href="{{ it.link }}" target="_blank" rel="noopener noreferrer">{{ it.f.title or it.link }}</a>{% else %}{{ it.f.title or "No link yet" }}{% endif %}
 {% if it.post.summary %}<div class="muted">{{ it.post.summary }}</div>{% endif %}</td>
@@ -18,5 +18,5 @@
 </select><noscript><button>Save</button></noscript></form></td>
 <td><a href="/posts/{{ it.post.id }}">{{ it.post.author }}</a></td></tr>
 {% else %}<tr><td colspan="6" class="muted">No resources yet. Open a post's card and add its link.</td></tr>
-{% endfor %}</table>
+{% endfor %}</table></div>
 {% endblock %}

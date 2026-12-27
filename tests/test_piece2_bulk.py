@@ -43,7 +43,12 @@ def test_inbox_groups(tmp_path):
     g = {x["key"]: x for x in BK.inbox_groups(conn)}
     assert g[f"box:{milan}"]["count"] == 3 and g[f"box:{milan}"]["title"] == "Put in Altri posti > Milanazione"
     new = [x for x in g.values() if x["kind"] == "new"]
-    assert len(new) == 1 and new[0]["count"] == 3
+    assert new == [] and g["few"]["ids"] == [r1, r2, r3]  # one idea for 3 posts: under 5, so no new box offered
+    assert g["few"]["title"].startswith("Ideas for under 5 posts")
+    r4, r5 = post(conn, "r4", stype="none", newbox="Recipes"), post(conn, "r5", stype="none", newbox="Ricette")
+    g = {x["key"]: x for x in BK.inbox_groups(conn)}
+    new = [x for x in g.values() if x["kind"] == "new"]
+    assert len(new) == 1 and new[0]["count"] == 5 and "few" not in g  # 5 posts: the new box is offered
     assert g["type:films_tv"]["ids"] == [f] and g["unread"]["ids"] == [u] and g["none"]["ids"] == [n]
     order = [x["kind"] for x in BK.inbox_groups(conn)]
     assert order.index("unread") > order.index("type")  # the actionable groups first

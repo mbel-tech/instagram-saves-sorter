@@ -1,6 +1,6 @@
 """Real pictures for the phone's box views (pics/<shortcode>.webp, used before the post's own thumbnail).
 
-- Books: the cover from Open Library (the work the catalogue look-up already matched).
+- Books: the cover from Open Library (the work the catalogue look-up matched, else a search by title and writer).
 - Films and series: the poster from TMDB with your own free key, else the Wikidata image of the matched item.
 - Videogames: the box cover from IGDB, only with your own free Twitch developer app codes (Settings).
 - Podcasts: the show's artwork from the Apple Podcasts search (free, no account, no key).
@@ -69,6 +69,22 @@ def book_cover(ref: str, get=CT._get) -> str | None:
         return None
     covers = (get(f"https://openlibrary.org{ref}.json", {}) or {}).get("covers") or []
     first = next((c for c in covers if isinstance(c, int) and c > 0), None)
+    return f"https://covers.openlibrary.org/b/id/{first}-M.jpg" if first else None
+
+
+def book_cover_by_title(title: str, writer: str = "", get=CT._get) -> str | None:
+    """The cover of the book with exactly this title. Without a writer, only when every match is by the same one."""
+    title = " ".join(str(title or "").split())[:150]
+    if not title:
+        return None
+    params = {"title": title, "limit": 8, "fields": "key,title,author_name,cover_i"}
+    if writer:
+        params["author"] = writer
+    docs = (get("https://openlibrary.org/search.json", params) or {}).get("docs") or []
+    same = [d for d in docs if isinstance(d, dict) and CT.norm(d.get("title")) == CT.norm(title)]
+    if not writer and len({CT.norm((d.get("author_name") or [""])[0]) for d in same}) > 1:
+        return None  # several books share the title: no cover beats a wrong one
+    first = next((d["cover_i"] for d in same if isinstance(d.get("cover_i"), int) and d["cover_i"] > 0), None)
     return f"https://covers.openlibrary.org/b/id/{first}-M.jpg" if first else None
 
 
@@ -307,16 +323,20 @@ def _post_type(conn, pid: int, off: set[int]) -> str:
 
 
 def _bad_picture(e: Exception) -> bool:
-    """True for a failure that belongs to this one post (404, a file that is not a picture)."""
+    """True for a failure that belongs to this one post (404, a file that is not a picture). A service that says
+    "not you" or "not now" (401, 403, 408, 429) is not the post's fault."""
     import urllib.error
     from PIL import UnidentifiedImageError
     if isinstance(e, urllib.error.HTTPError):
-        return 400 <= e.code < 500 and e.code != 429
+        return 400 <= e.code < 500 and e.code not in (401, 403, 408, 429)
     return isinstance(e, (UnidentifiedImageError, ValueError))
 
 
 def fetch_all(conn: sqlite3.Connection, *, data_dir: Path, should_stop=lambda: False, on_post=None, get=None,
-              download=None, lock=None, post=None) -> dict:
+              download=None, lock=None, post=None, failed: set[int] | None = None) -> dict:
+    """One pass over every post without a picture. When a service fails (offline, too many requests), only its kind
+    of post rests until the next pass; the others carry on. `failed` remembers the posts it failed on between passes:
+    they go last, so one post that always fails never blocks the ones behind it."""
     import contextlib
     from . import settings as ST
     lock = lock or contextlib.nullcontext()
@@ -330,7 +350,10 @@ def fetch_all(conn: sqlite3.Connection, *, data_dir: Path, should_stop=lambda: F
         off = D.left_alone_boxes(conn) | D.hidden_boxes(conn)
         rows = conn.execute("SELECT id, shortcode FROM posts WHERE gone = 0 "
                             "AND id NOT IN (SELECT post_id FROM merges) ORDER BY saved_at DESC").fetchall()
-    counts = {"saved": 0, "error": ""}
+    counts = {"saved": 0, "tried": 0, "error": ""}
+    failed = set() if failed is None else failed
+    rows = sorted(rows, key=lambda r: r[0] in failed)
+    resting: dict[str, str] = {}  # kind of post -> why its service rests until the next pass
     for pid, sc in rows:
         if should_stop():
             break
@@ -341,18 +364,24 @@ def fetch_all(conn: sqlite3.Connection, *, data_dir: Path, should_stop=lambda: F
             t = _post_type(conn, pid, off)
             if not t or (t == "games" and not all(igdb)):
                 continue  # a game waits for the IGDB codes; it is not marked as tried
+            if t in resting:
+                continue
             f = get_card(conn, pid)["fields"]
             ident = dict(conn.execute("SELECT source, ref FROM identities WHERE post_id = ?", (pid,)).fetchall())
         if t == "places":
             query = f"{CT.norm(f.get('name'))}|{f.get('lat')}|{f.get('lon')}"
         else:
-            query = f"{CT.norm(f.get('title'))}|{CT.year_of(f.get('year'))}|{ident.get('openlibrary') or ident.get('wikidata') or ''}"
+            ref = ident.get("openlibrary") or ident.get("wikidata") or ""
+            if t == "books" and not ident.get("openlibrary"):
+                ref = f"search:{CT.norm(f.get('writer'))}"
+            query = f"{CT.norm(f.get('title'))}|{CT.year_of(f.get('year'))}|{ref}"
         with lock:
             if CT._tried(conn, pid, "picture", query):
                 continue
         try:
             if t == "books":
-                url = book_cover(ident.get("openlibrary", ""), get)
+                url = (book_cover(ident["openlibrary"], get) if ident.get("openlibrary") else
+                       book_cover_by_title(str(f.get("title") or ""), str(f.get("writer") or ""), get))
             elif t == "games":
                 url = game_cover(str(f.get("title") or ""), CT.year_of(f.get("year")), igdb[0], igdb[1], post)
             elif t == "podcasts":
@@ -365,12 +394,44 @@ def fetch_all(conn: sqlite3.Connection, *, data_dir: Path, should_stop=lambda: F
             if url and download(url, out):
                 counts["saved"] += 1
         except Exception as e:  # noqa: BLE001
-            if not _bad_picture(e):  # offline, rate-limited or a service down: the next run carries on
-                counts["error"] = str(e)
-                break
+            if not _bad_picture(e):  # offline, rate-limited or a service down: the next pass carries on
+                resting[t] = str(e) or type(e).__name__
+                failed.add(pid)
+                continue
             # a missing or broken picture for this post only: remember it and go on
         with lock:
             CT._remember(conn, pid, "picture", query)
+        failed.discard(pid)
+        counts["tried"] += 1
         if on_post:
             on_post(pid)
+    counts["error"] = "; ".join(f"{t}: {why}" for t, why in resting.items())
     return counts
+
+
+RETRY_S = 2 * 60  # a service asked us to slow down: try the rest again this soon
+IDLE_S = 30 * 60  # nothing left to look up: look again for newly read posts
+
+
+def keep_fetching(conn: sqlite3.Connection, *, data_dir: Path, lock=None, should_stop=lambda: False,
+                  sleep=time.sleep, fetch=None) -> None:
+    """Look for covers for as long as the app is open, so posts read meanwhile get theirs without a restart.
+    While a service keeps failing the wait doubles, up to IDLE_S. Every pass that did something is in sorter.log."""
+    from .log import LOG
+    fetch = fetch or fetch_all
+    failed: set[int] = set()
+    wait = RETRY_S
+    while not should_stop():
+        try:
+            r = fetch(conn, data_dir=data_dir, lock=lock, should_stop=should_stop, failed=failed)
+        except Exception as e:  # noqa: BLE001 - pictures are a bonus
+            r = {"saved": 0, "tried": 0, "error": str(e) or type(e).__name__}
+        if r["tried"] or r["error"]:
+            LOG.info("covers: %s looked up, %s found%s", r["tried"], r["saved"],
+                     f", stopped for now: {r['error']}" if r["error"] else "")
+        if not r["error"]:
+            pause = IDLE_S
+        else:
+            wait = RETRY_S if r["tried"] else min(wait * 2, IDLE_S)
+            pause = wait
+        sleep(pause)

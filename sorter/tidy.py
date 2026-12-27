@@ -131,7 +131,7 @@ def suggestions(conn: sqlite3.Connection) -> list[dict]:
             current[r["field"]] = {_key(v for v, _ in g): g for g in find_groups(conn, r["field"])}
         g = current[r["field"]].get(r["variants"])
         if g:
-            out.append({"id": r["id"], "field": r["field"], "variants": g, "pick": g[0][0],
+            out.append({"id": r["id"], "field": r["field"], "variants": g, "pick": g[0][0], "key": r["variants"],
                         "label": {"city": "City", "country": "Country", "tags": "Tag"}[r["field"]]})
     return out
 
@@ -184,6 +184,20 @@ def accept(conn: sqlite3.Connection, merge_id: int, canonical: str) -> int | Non
 def decline(conn: sqlite3.Connection, merge_id: int) -> None:
     with conn:
         conn.execute("UPDATE name_merges SET status = 'declined' WHERE id = ?", (merge_id,))
+
+
+def apply_queued(conn: sqlite3.Connection, item: dict) -> str:
+    """One answer about spellings queued on Needs a look. The group is found by its spellings, not its id: looking
+    for spellings again gives the groups new ids."""
+    r = conn.execute("SELECT id FROM name_merges WHERE field = ? AND variants = ? AND status = 'open'",
+                     (item["field"], item["key"])).fetchone()
+    if r is None:
+        raise ValueError("Those spellings were already settled, or have changed since.")
+    if item["do"] == "name_decline":
+        decline(conn, r[0])
+        return "Kept different spellings apart"
+    accept(conn, r[0], str(item["value"]))
+    return f'Used "{item["value"]}" for all'
 
 
 def apply_aliases(conn: sqlite3.Connection, fields: dict, tags: str) -> tuple[dict, str]:

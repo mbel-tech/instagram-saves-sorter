@@ -1,5 +1,5 @@
 """A few taps from the phone: set a status, Keep or Let go, "this is wrong", It's right / Ignore on Needs a look,
-and the To sort deck's answers (file into a box, Ignore, Skip).
+the To sort deck's answers (file into a box, Ignore, Skip), and the scrapbook (sorter/scrapbook.py).
 
 The phone sends each tap to a small Cloudflare function (the dashboard's _worker.js, behind the same Access lock),
 which keeps it in a free key-value store (KV namespace "<project>-taps", bound to the Pages project as TAPS). The
@@ -24,7 +24,8 @@ from . import db as D
 from .cards import get_card, save_card
 from .types import STATUSES
 
-KINDS = ("status", "keep", "letgo", "wrong", "right", "ignore", "file", "sortignore", "sortskip")
+KINDS = ("status", "keep", "letgo", "wrong", "right", "ignore", "file", "sortignore", "sortskip",
+         "scrap")
 SORT_KINDS = ("file", "sortignore", "sortskip")  # the phone's To sort deck (sorter/publish/tosort_deck.py)
 MAX_TAPS = 500
 STATE = "taps_seen"
@@ -156,10 +157,12 @@ def run_plan(conn: sqlite3.Connection, plan: dict) -> None:
         SR.skip(conn, skipped)
 
 
-def apply(conn: sqlite3.Connection, tap: dict, plan: dict | None = None) -> str:
-    """Apply one tap. Returns "applied" or the reason it was skipped."""
+def apply(conn: sqlite3.Connection, tap: dict, plan: dict | None = None, ours: set | None = None) -> str:
+    """Apply one tap. Returns "applied" or the reason it was skipped. ours: the posts whose status an earlier tap of
+    this collection set; that is not a change made on the PC, so it doesn't beat a later tap."""
     from . import checks as CK
     from . import rediscover as RD
+    from . import scrapbook as SB
     kind = tap.get("k")
     try:
         pid = int(tap.get("p"))
@@ -179,8 +182,10 @@ def apply(conn: sqlite3.Connection, tap: dict, plan: dict | None = None) -> str:
         return "left alone"  # never on the phone, so never touched from it
     if kind in SORT_KINDS:
         return _sort_tap(conn, pid, tap, plan)
+    if kind == "scrap":
+        return SB.apply_tap(conn, pid, str(tap.get("v") or ""), at)
     card = get_card(conn, pid)
-    newer_on_pc = (card["updated_at"] or 0) > at
+    newer_on_pc = (card["updated_at"] or 0) > at and pid not in (ours or ())
     if kind == "status":
         value = str(tap.get("v") or "")
         if value not in _allowed_statuses(conn, pid):
@@ -188,6 +193,9 @@ def apply(conn: sqlite3.Connection, tap: dict, plan: dict | None = None) -> str:
         if newer_on_pc and card["sources"].get("status") == "you" and card["fields"].get("status"):
             return "changed on the PC since"
         save_card(conn, pid, fields={**card["fields"], "status": value}, sources={"status": "you"})
+        SB.on_status(conn, pid, value, at)
+        if ours is not None:
+            ours.add(pid)
         return "applied"
     if kind in ("keep", "letgo"):
         mark = conn.execute("SELECT at FROM post_marks WHERE post_id = ?", (pid,)).fetchone()
@@ -218,6 +226,7 @@ def apply(conn: sqlite3.Connection, tap: dict, plan: dict | None = None) -> str:
 def collect(conn: sqlite3.Connection, project: str, *, lock=None, runner=subprocess.run) -> dict:
     """Fetch, apply and clear the phone's taps. Never raises: problems come back as {"error": ...}."""
     import contextlib
+    from . import scrapbook as SB
     lock = lock or contextlib.nullcontext()
     out = {"applied": 0, "skipped": 0, "error": ""}
     if not project:
@@ -230,16 +239,18 @@ def collect(conn: sqlite3.Connection, project: str, *, lock=None, runner=subproc
     except Exception as e:  # noqa: BLE001 - offline or wrangler signed out: the next publish tries again
         out["error"] = str(e)
         return out
-    newest = 0
+    newest, scraps = 0, 0
     plan: dict = {}
+    ours: set[int] = set()
     with lock:
         for w in sorted(waiting, key=lambda w: int(w["tap"].get("t") or 0) if str(w["tap"].get("t") or "").isdigit() else 0):
             try:
-                res = apply(conn, w["tap"], plan)
+                res = apply(conn, w["tap"], plan, ours)
             except Exception as e:  # noqa: BLE001 - one bad tap never stops the others
                 res = f"failed: {e}"
             if res == "applied":
                 out["applied"] += 1
+                scraps += w["tap"].get("k") == "scrap" or str(w["tap"].get("v")) in SB.DONE
             else:
                 out["skipped"] += 1
             try:
@@ -250,6 +261,8 @@ def collect(conn: sqlite3.Connection, project: str, *, lock=None, runner=subproc
             run_plan(conn, plan)
         except Exception as e:  # noqa: BLE001 - the other taps are in; the deck shows these posts again
             out["error"] = f"To sort answers: {e}"
+        if scraps:  # a reason to publish by itself (auto_publish.py)
+            D.set_state(conn, SB.WAITING, str(scraps))
         if newest:
             old = D.get_state(conn, STATE)
             prev = int(old["value"]) if old and str(old["value"]).isdigit() else 0

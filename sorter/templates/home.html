@@ -1,10 +1,22 @@
 {% extends "base.html" %}
+{% block head %}<style>
+.todo{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.9rem;margin:0 0 1rem}
+.todo a{display:block;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:.9rem 1.1rem;color:var(--ink)}
+.todo a:hover{border-color:var(--accent);text-decoration:none}.todo b{display:block;font-size:1.7rem;line-height:1.15;font-variant-numeric:tabular-nums}
+.todo a.none b{color:var(--muted);font-weight:400}
+#boxes td:nth-child(n+4),#boxes th:nth-child(n+4){text-align:center}#boxes td{padding:.35rem .6rem}#boxes select{width:auto;max-width:14rem;padding:.25rem .4rem}
+#boxes form{margin:0}.order label{margin-top:.35rem}
+</style>{% endblock %}
 {% block body %}
 <h1>Your saved posts</h1>
-<ul class="status" id="status">{% for s in status_lines %}<li class="{{ 'ok' if s.ok is sameas true else ('bad' if s.ok is sameas false else '') }}">{{ s.text }}</li>{% endfor %}</ul>
-<p class="row"><a href="/inbox">To sort ({{ inbox }})</a> <a href="/needs-a-look">Needs a look ({{ look_count }})</a> <a href="/duplicates">Duplicates ({{ dup_count }})</a>
-{% if gone_count %}<a href="/gone">No longer on Instagram ({{ gone_count }})</a>{% endif %}
-<span class="muted">Claude this month: {{ "{:,}".format(credits.input_tokens + credits.output_tokens) }} tokens{% if credits.searches %}, {{ credits.searches }} web searches{% endif %}, about ${{ "%.2f"|format(credits.cost) }}</span></p>
+{% macro line(s) %}<li class="{{ 'ok' if s.ok is sameas true else ('bad' if s.ok is sameas false else '') }}">{{ s.text }}</li>{% endmacro %}
+{% set wrong = status_lines|selectattr("ok", "sameas", false)|list %}
+{% if wrong %}<div class="box" style="border-color:var(--bad)"><h2>Needs you</h2><ul class="status">{% for s in wrong %}{{ line(s) }}{% endfor %}</ul></div>{% endif %}
+<div class="todo">{% for href, text, n in (("/inbox", "To sort", inbox), ("/needs-a-look", "Needs a look", look_count), ("/duplicates", "Duplicates", dup_count), ("/gone", "No longer on Instagram", gone_count)) if n or href != "/gone" %}<a href="{{ href }}"{% if not n %} class="none"{% endif %} aria-label="{{ text }} ({{ n }})"><b>{{ "{:,}".format(n) }}</b>{{ text }}</a>{% endfor %}</div>
+{% if sync.running %}<div class="box" id="sync"><p>Checking Instagram for new saves (slowly, a few seconds between requests) ...</p>
+<script>setTimeout(()=>location.reload(),15000)</script></div>
+{% elif sync.paused %}<div class="box" id="sync"><p><strong>The weekly check is paused.</strong> {{ sync.message }}</p>
+<form method="post" action="/sync/resume"><button>Resume</button></form></div>{% endif %}
 <div class="box" id="understand"><h2>Read your posts with AI</h2>
 {% set pg = run.progress %}
 {% if pg.total %}<div class="progress" role="progressbar" aria-label="Posts read" aria-valuemin="0" aria-valuemax="{{ pg.total }}" aria-valuenow="{{ pg.read }}" id="pg-bar">
@@ -12,7 +24,7 @@
 <p id="pg-text"><strong>{{ "{:,}".format(pg.read) }} of {{ "{:,}".format(pg.total) }} read ({{ pg.percent }}%)</strong>{% if run.eta %} · {{ run.eta }}{% endif %}
 · {{ "{:,}".format(pg.in_box) }} in a box, {{ "{:,}".format(pg.to_sort) }} still to sort{% if pg.flagged is defined %} · {{ "{:,}".format(pg.flagged) }} need a look{% endif %}{% if pg.failed %} · {{ "{:,}".format(pg.failed) }} could not be read{% endif %}</p>{% endif %}
 {% if run.running %}<p><span id="run-msg">{{ run.message }}</span>: <span id="run-count">{{ run.done }} read, {{ run.failed }} failed this run</span>.
-Captions from your export are read first (no Instagram needed). The rest: one post about every 12 to 15 seconds, with a short break every 50 and at most about 180 Instagram requests an hour. Keep the PC on.</p>
+{% if run.public %}Posts are opened the way a visitor without an account sees them: one about every 2 minutes, at most 100 Instagram requests an hour and 1,000 a day. It stops at the first refusal and keeps what it read. Keep the PC on.{% elif run.login_on %}Captions from your export are read first (no Instagram needed). The rest: one post about every 12 to 15 seconds, with a short break every 50 and at most about 180 Instagram requests an hour. Keep the PC on.{% else %}Only captions from your export: Instagram is not asked anything. Keep the PC on.{% endif %}</p>
 <form method="post" action="/understand/stop"><button>Stop</button></form>
 <script>
 const fmt=(n)=>Number(n).toLocaleString("en-US");
@@ -29,30 +41,39 @@ t.append((s.eta?` · ${s.eta}`:"")+` · ${fmt(p.in_box)} in a box, ${fmt(p.to_so
 (p.flagged!==undefined?` · ${fmt(p.flagged)} need a look`:"")+(p.failed?` · ${fmt(p.failed)} could not be read`:""));
 },10000)</script>
 {% else %}{% if run.message %}<p>{{ run.message }}</p>{% endif %}
-<p class="muted">{{ run.left }} posts not read yet.{% if run.failed_total %} {{ run.failed_total }} could not be read; open a post to see why, or the log: <code>{{ log_file }}</code>.{% endif %}</p>
-{% if run.left %}<form method="post" action="/understand/all" style="display:inline"><button>Understand all</button></form>{% endif %}
-{% if run.failed_total %}<form method="post" action="/understand/retry-failed" style="display:inline"><button class="ghost">Retry failed</button></form>{% endif %}{% endif %}
-<form method="post" action="/understand/order" class="order"><fieldset><legend>Read in this order</legend>
-{% for key, label in run.orders.items() %}<label><input type="radio" name="order" value="{{ key }}"{% if run.order == key %} checked{% endif %}> {{ label }}</label><br>{% endfor %}
-<label><input type="checkbox" name="inbox_first" value="1"{% if run.inbox_first %} checked{% endif %}> To sort pile first</label><br>
-<button class="ghost">Use this order</button> <span class="muted">A running read switches after the post it is on.</span></fieldset></form>
+{% if run.left %}<p><strong>Nothing is being read right now.</strong> Press a button below to carry on.</p>{% endif %}
+<p class="muted">{{ "{:,}".format(run.left) }} posts not read yet.{% if run.failed_total %} {{ run.failed_total }} could not be read; open a post to see why, or the log: <code>{{ log_file }}</code>.{% endif %}</p>
+{% if not run.login_on %}<p class="muted">Your Instagram login is off, so the sorter doesn't use it.</p>
+{% if run.captions_left %}<form method="post" action="/understand/all"><button>Read {{ "{:,}".format(run.captions_left) }} caption{{ "" if run.captions_left == 1 else "s" }} (up to about ${{ "%.2f"|format(run.captions_cost) }})</button></form>
+<p class="muted">In Claude credits, from your average request so far. Posts done from the caption get no picture.</p>
+{% elif run.no_captions_here and run.left %}<p><strong>The sorter has no captions yet.</strong> <a href="/settings#import">Import your export zip</a> (the same one is fine): it adds them and costs nothing. Then this page shows the button to read them.</p>{% endif %}
+{% if run.need_instagram and not run.no_captions_here %}<p><a href="/needs-instagram">{{ "{:,}".format(run.need_instagram) }} posts still need Instagram</a>. The caption wasn't enough for these.</p>
+{% if run.public_left %}<form method="post" action="/understand/public"><button{% if run.captions_left %} class="ghost"{% endif %}>Open {{ "{:,}".format(run.public_left) }} post{{ "" if run.public_left == 1 else "s" }} without your login (up to about ${{ "%.2f"|format(run.public_cost) }})</button></form>
+<p class="muted">Reads speech, on-screen text, photos and about 12 comments a post. {{ run.public_time|capitalize }} with the PC on. It stops at the first refusal and keeps what it read.{% if run.captions_left %} Read the captions first: this number can grow.{% endif %}</p>{% endif %}
+{% if run.need_instagram > run.public_left %}<form method="post" action="/understand/public"><input type="hidden" name="retry" value="1"><button class="ghost">Also try the {{ "{:,}".format(run.need_instagram - run.public_left) }} that could not be read before</button></form>{% endif %}{% endif %}
+{% elif run.left %}<form method="post" action="/understand/all" style="display:inline"><button>Understand all</button></form>{% endif %}
+{% if run.failed_total and run.login_on %}<form method="post" action="/understand/retry-failed" style="display:inline"><button class="ghost">Retry failed</button></form>{% endif %}{% endif %}
+<details class="quiet" id="reading-order" data-keep style="margin-top:.8rem"><summary>Reading order</summary>
+<form method="post" action="/understand/order" class="order"><fieldset><legend class="muted">Read in this order</legend>
+{% for key, label in run.orders.items() %}<label><input type="radio" name="order" value="{{ key }}"{% if run.order == key %} checked{% endif %}> {{ label }}</label>{% endfor %}
+<label><input type="checkbox" name="inbox_first" value="1"{% if run.inbox_first %} checked{% endif %}> To sort pile first</label>
+<button class="ghost">Use this order</button> <span class="muted">A running read switches after the post it is on.</span></fieldset></form></details>
 </div>
-{% if sync.running %}<div class="box" id="sync"><p>Checking Instagram for new saves (slowly, a few seconds between requests) ...</p>
-<script>setTimeout(()=>location.reload(),15000)</script></div>
-{% elif sync.paused %}<div class="box" id="sync"><p><strong>The weekly check is paused.</strong> {{ sync.message }}</p>
-<form method="post" action="/sync/resume"><button>Resume</button></form></div>{% endif %}
-<div class="box" id="boxes"><h2>Your boxes</h2>
-<p class="muted"><strong>Phone</strong>: shown on the phone dashboard. <strong>Leave alone</strong>: the AI never reads posts that are only here. <strong>Hide</strong>: both of those, and the box drops out of the lists (it stays here so you can unhide it).</p>
-<table><tr><th>Box</th><th>Posts</th><th>Type</th><th>Phone</th><th>Leave alone</th><th>Hide</th></tr>
+<details class="box" id="boxes" data-keep{% if not tree %} open{% endif %}><summary><strong>Box settings</strong> <span class="muted">what each box holds, phone, Leave alone, Hide</span></summary>
+<details class="quiet" id="boxes-help"><summary>What the columns mean</summary><p class="muted"><strong>Phone</strong>: shown on the phone dashboard. <strong>Leave alone</strong>: the AI never reads posts that are only here. <strong>Hide</strong>: both of those, and the box drops out of the lists (it stays here so you can unhide it). <strong>Holds</strong>: set once on a top box; it decides the fields on its cards (an address for places, a price for shopping). Its sub-boxes hold the same.</p></details>
+<div class="scroll"><table><tr><th>Box</th><th>Posts</th><th>Holds</th><th>Phone</th><th>Leave alone</th><th>Hide</th></tr>
 {% for c in collections %}
 <tr{% if c.hidden or c.hidden_above %} class="muted"{% endif %}><td style="padding-left:{{ 0.3 + c.depth * 1.2 }}rem"><a href="/collections/{{ c.id }}">{{ c.path.split(" > ")[-1] }}</a></td><td>{{ c.count }}</td>
-<td><form method="post" action="/collections/{{ c.id }}/type">
-<select name="type" onchange="this.form.submit()" aria-label="Type of {{ c.path }}">
+<td>{% if c.depth and c.type == "none" %}<span class="muted" title="A sub-box holds what the box above it holds">{% if c.type_from_above != "none" %}{{ type_labels.get(c.type_from_above, c.type_from_above) }}, from above{% else %}from above{% endif %}</span>{% else %}<form method="post" action="/collections/{{ c.id }}/type">
+<select name="type" onchange="this.form.submit()" aria-label="What {{ c.path }} holds">
 {% for key, label in type_labels.items() %}<option value="{{ key }}" {% if key == c.type %}selected{% endif %}>{{ label }}</option>{% endfor %}
-</select><noscript><button>Save</button></noscript></form></td>
+</select><noscript><button>Save</button></noscript></form>{% endif %}</td>
 <td><form method="post" action="/collections/{{ c.id }}/publish"><input type="hidden" name="to" value="home"><input type="checkbox" name="show" value="on" aria-label="Show {{ c.path }} on phone" {% if c.on_phone %}checked{% endif %} onchange="this.form.submit()"><noscript><button class="ghost">Save</button></noscript></form></td>
 <td><form method="post" action="/collections/{{ c.id }}/leave-alone"><input type="hidden" name="to" value="home"><input type="checkbox" name="on" value="on" aria-label="Leave {{ c.path }} alone" {% if c.alone or c.alone_above %}checked{% endif %} {% if c.alone_above %}disabled title="A box above this one is left alone"{% endif %} onchange="this.form.submit()"><noscript><button class="ghost">Save</button></noscript></form></td>
 <td><form method="post" action="/collections/{{ c.id }}/hide"><input type="hidden" name="to" value="home"><input type="checkbox" name="on" value="on" aria-label="Hide {{ c.path }}" {% if c.hidden or c.hidden_above %}checked{% endif %} {% if c.hidden_above %}disabled title="A box above this one is hidden"{% endif %} onchange="this.form.submit()"><noscript><button class="ghost">Save</button></noscript></form></td></tr>
 {% else %}<tr><td colspan="6" class="muted">No collections yet. <a href="/settings#import">Import your export</a> in Settings.</td></tr>
-{% endfor %}</table></div>
+{% endfor %}</table></div></details>
+<details class="box" id="doing" data-keep><summary><strong>How the sorter is doing</strong></summary>
+<ul class="status" id="status">{% for s in status_lines if s.ok is not sameas false %}{{ line(s) }}{% endfor %}</ul>
+<p><span class="muted">Claude this month: {{ "{:,}".format(credits.input_tokens + credits.output_tokens) }} tokens{% if credits.searches %}, {{ credits.searches }} web searches{% endif %}, about ${{ "%.2f"|format(credits.cost) }}</span></p></details>
 {% endblock %}

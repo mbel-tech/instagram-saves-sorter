@@ -1,0 +1,20 @@
+{# Big clickable pictures and the button bar that stays on screen: Sort 12 and an opened group. #}
+<style>
+.pg{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:.7rem}
+.pick{position:relative;display:block;cursor:pointer;margin:0;color:var(--ink);font-size:.85em}
+.pick input{position:absolute;opacity:0}
+.pick .pic{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;background:#e8eaee}
+.pick .tick{position:absolute;top:6px;left:6px;width:26px;height:26px;border-radius:6px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}
+.pick .tick::after{content:"✓"}
+.pick:has(input[type=checkbox]:not(:checked)) .pic{opacity:.35}
+.pick:has(input[type=checkbox]:not(:checked)) .tick{background:#fff;color:#b45309;border:1px solid #f0c48a}
+.pick:has(input[type=checkbox]:not(:checked)) .tick::after{content:"–"}
+.pick:has(input:focus-visible) .pic{outline:3px solid var(--accent)}
+.pick .sum{color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.pick.queued{cursor:default}
+.pick.queued .pic{opacity:.45;outline:3px solid #1a7f37}
+.pick.queued .tick{background:#1a7f37!important;color:#fff!important;border:0!important;width:auto;padding:0 .5rem;font-size:.95em}
+.pick.queued .tick::after{content:"✓ Queued"!important}
+.acts{position:sticky;bottom:0;z-index:4;margin:1.2rem -1.6rem 0;padding:.7rem 1.6rem;background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -4px 12px rgba(0,0,0,.06)}
+.pick{scroll-margin:5rem}
+</style>

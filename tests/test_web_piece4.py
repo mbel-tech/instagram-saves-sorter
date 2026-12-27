@@ -26,7 +26,7 @@ def test_understand_button_then_suggestions(tmp_path, export_data):
     r = c.post(f"/posts/{pid}/understand", follow_redirects=False)
     assert r.status_code == 303
     page = c.get(f"/posts/{pid}").text
-    assert "Tattoo artists" in page and "Tattoo flash" in page and "Guest spot" in page and "2027-01-03" in page
+    assert "Claude found no box for this yet" in page and "Tattoo flash" in page and "Guest spot" in page and "2027-01-03" in page
     assert "From the comments: @inkby.mia (2 of 3)" in page
     # accept the new-box suggestion: a box of the suggested type is made and the post goes in
     r = c.post(f"/posts/{pid}/accept", data={"action": "new", "name": "Tattoo flash", "type": "tattoo_artists"},

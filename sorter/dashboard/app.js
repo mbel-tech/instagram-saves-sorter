@@ -2,6 +2,7 @@
 // Keep or Let go, "this is wrong", answers on Needs a look) wait on the phone and go to your PC through the
 // dashboard's small function; the PC takes them in at its next publish.
 import * as L from "./logic.js";
+import { makeScrapbook } from "./scrapbook.js";
 
 const app = document.getElementById("app");
 let index = null;
@@ -20,6 +21,30 @@ function el(tag, attrs = {}, ...kids) {
   return n;
 }
 
+// Icons are inline SVG line drawings in one stroke weight (no emoji): they follow the text colour.
+const ICONS = {
+  home: "M4 10.5 12 4l8 6.5V20h-5v-5.5H9V20H4z",
+  search: "M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM15.5 15.5 20 20",
+  map: "M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14",
+  tray: "M4 13h4l1.5 2.5h5L16 13h4M4 13l2.5-8h11l2.5 8v6H4z",
+  back: "M15 5l-7 7 7 7",
+  chev: "M9 5l7 7-7 7",
+  look: "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM9.6 9.4a2.5 2.5 0 1 1 3.4 2.4c-.6.3-1 .8-1 1.5v.6M12 17h.01",
+  calendar: "M5 6h14v14H5zM5 10h14M9 4v4M15 4v4",
+  film: "M4 5h16v14H4zM8 5v14M16 5v14M4 9h4M4 15h4M16 9h4M16 15h4",
+  book: "M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h9",
+};
+const SVG = "http://www.w3.org/2000/svg";
+function icon(name, cls = "ic") {
+  const svg = document.createElementNS(SVG, "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", class: cls, "aria-hidden": "true", fill: "none", stroke: "currentColor",
+    "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" })) svg.setAttribute(k, v);
+  const path = document.createElementNS(SVG, "path");
+  path.setAttribute("d", ICONS[name] || "");
+  svg.append(path);
+  return svg;
+}
+
 const today = () => L.todayIn();
 const boxById = (id) => index.boxes.find((b) => b.id === id);
 const postById = (id) => index.posts.find((p) => p.id === id);
@@ -29,8 +54,13 @@ const label = (type) => index.types[type]?.label || "";
 function thumb(post, cls = "thumb") {
   const sw = L.swatches(post.f?.colors);
   if (sw.length) return swatchStrip(sw, cls);
-  const img = el("img", { class: cls, alt: "", loading: "lazy", src: `thumbs/${post.sc}.webp` });
-  img.addEventListener("error", () => { if (cls === "hero") img.remove(); else img.src = "placeholder.svg"; }, { once: true });
+  const srcs = L.pictures(post.cv ? post : postById(post.id) || post);  // the fetched cover first, then the post's own picture
+  const img = el("img", { class: cls, alt: "", loading: "lazy", src: srcs.shift() });
+  img.addEventListener("error", () => {
+    if (srcs.length) img.src = srcs.shift();
+    else if (cls === "hero") img.remove();
+    else if (!img.src.endsWith("placeholder.svg")) img.src = "placeholder.svg";
+  });
   return img;
 }
 
@@ -85,35 +115,59 @@ function eventRow(e) {
 }
 
 function header(title, back = "#/") {
-  return el("header", { class: "bar" }, el("a", { class: "back", href: back, "aria-label": "Back" }, "‹"), el("h1", { text: title }));
+  return el("header", { class: "nav" },
+    el("a", { class: "back", href: back, "aria-label": "Back" }, icon("back"), el("span", { text: "Back" })),
+    el("h1", { class: "large", text: title }));
+}
+
+// Boxes with no stock photo get one of these calm colours, the same one every time.
+// Each one keeps white text at 4.5:1 or better.
+const TINTS = ["#4B49C8", "#1A7F93", "#7D6346", "#23803B", "#B35500", "#C4224B", "#0B6BCB", "#636366"];
+function boxTile(b) {
+  const g = L.tileFor(typeOf(b.id), b.name);
+  const a = el("a", { class: g ? "tile photo" : "tile plain", href: `#/box/${b.id}` },
+    el("span", { class: "name", text: b.name }), el("span", { class: "count", text: b.count.toLocaleString("en-GB") }));
+  if (g) a.style.backgroundImage = `url("tiles/${g}.jpg")`;
+  else a.style.setProperty("--tint", TINTS[Math.abs(Number(b.id) || 0) % TINTS.length]);
+  return a;
+}
+
+function cell(iconName, color, text, n, href) {
+  const box = el("span", { class: "ibox" }, icon(iconName));
+  box.style.background = color;
+  return el("a", { class: "cell", href }, box, el("span", { class: "lbl", text }),
+    n != null ? el("span", { class: "n", text: n.toLocaleString("en-GB") }) : null, icon("chev", "chev"));
 }
 
 function screenHome() {
-  const q = el("input", { type: "search", placeholder: "Search everything", "aria-label": "Search everything" });
-  const form = el("form", { class: "search", onsubmit: (ev) => { ev.preventDefault(); location.hash = `#/search?q=${encodeURIComponent(q.value)}`; } }, q);
+  const q = el("input", { type: "search", placeholder: "Search saves", "aria-label": "Search saves" });
+  const form = el("form", { class: "search", onsubmit: (ev) => { ev.preventDefault(); location.hash = `#/search?q=${encodeURIComponent(q.value)}`; } },
+    icon("search"), q);
   const watch = L.todoList(index, "watch").length, read = L.todoList(index, "read").length;
-  const todo = watch || read ? el("div", { class: "todo" },
-    watch ? el("a", { href: "#/list/watch", text: `To watch ${watch}` }) : null, watch && read ? " · " : null,
-    read ? el("a", { href: "#/list/read", text: `To read ${read}` }) : null) : null;
   const tops = index.boxes.filter((b) => b.parent == null);
   const inboxN = L.boxPosts(index, "inbox").length;
-  const tiles = el("div", { class: "tiles" }, tops.map((b) => el("a", { class: "tile", href: `#/box/${b.id}` },
-    el("span", { class: "name", text: b.name }), el("span", { class: "count", text: String(b.count) }))),
-    inboxN ? el("a", { class: "tile", href: "#/box/inbox" }, el("span", { class: "name", text: "To sort" }), el("span", { class: "count", text: String(inboxN) })) : null);
   const up = L.upcoming(index.events, today());
-  const coming = el("section", {}, el("h2", { text: "Coming up" }),
-    up.length ? up.slice(0, 5).map(eventRow) : el("p", { class: "muted", text: "Nothing dated coming up." }),
-    up.length > 5 ? el("a", { class: "more", href: "#/coming-up", text: "See all" }) : null);
-  const todayPicks = (index.picks?.[today()] || []).map(postById).filter(Boolean);
-  const picksSec = todayPicks.length ? el("section", {}, el("h2", { text: "Three from your saves" }), todayPicks.map((p) => row(p))) : null;
   const nDoubts = L.openFlags(index.flags || [], tapQueue()).length;
-  const doubts = nDoubts ? el("p", { class: "todo" }, el("a", { href: "#/doubts", text: `Needs a look ${nDoubts}` })) : null;
+  const todo = [
+    inboxN ? cell("tray", "#FF9500", "To sort", inboxN, "#/box/inbox") : null,
+    nDoubts ? cell("look", "#FF3B30", "Needs a look", nDoubts, "#/doubts") : null,
+    cell("calendar", "#34C759", "Coming up", up.length, "#/coming-up"),
+    watch ? cell("film", "#5E5CE6", "To watch", watch, "#/list/watch") : null,
+    read ? cell("book", "#30B0C7", "To read", read, "#/list/read") : null,
+  ].filter(Boolean);
+  const todayPicks = (index.picks?.[today()] || []).map(postById).filter(Boolean);
+  const picksSec = todayPicks.length ? el("section", {}, el("h2", { text: "Three from your saves" }), el("div", { class: "list" }, todayPicks.map((p) => row(p)))) : null;
   const digest = index.digest ? el("p", { class: "banner digest", text: `Last weekly check: ${index.digest}` }) : null;
-  const recent = el("section", {}, el("h2", { text: "Recently added" }), L.sortPosts(index.posts).slice(0, 5).map((p) => row(p)));
+  const recent = el("section", {}, el("h2", { text: "Recently added" }), el("div", { class: "list" }, L.sortPosts(index.posts).slice(0, 5).map((p) => row(p))));
   const topTags = L.tagChips(index.posts, [], 24);
   const tagsSec = topTags.length ? el("section", {}, el("h2", { text: "Tags" }), el("div", { class: "chips tags" },
     topTags.map((c) => el("a", { class: "chip tag", href: `#/tag/${encodeURIComponent(c.value)}`, text: `#${c.value} ${c.count}` })))) : null;
-  return [form, digest, todo, doubts, picksSec, tiles, coming, recent, tagsSec, el("footer", { class: "muted", text: `Updated ${L.relativeTime(index.updated_at)}` })];
+  const head = el("header", { class: "home" }, el("h1", { class: "large", text: "Saves" }),
+    el("p", { class: "meta", text: `${index.posts.length.toLocaleString("en-GB")} saves · updated ${L.relativeTime(index.updated_at)}` }));
+  return [head, form, digest, book.homeEntry(),
+    el("section", {}, el("h2", { text: "Boxes" }), el("div", { class: "tiles" }, tops.map(boxTile))),
+    el("section", {}, el("h2", { text: "To do" }), el("div", { class: "group" }, todo)),
+    picksSec, recent, tagsSec];
 }
 
 function parseHashQuery(qs) {
@@ -192,9 +246,30 @@ function screenBox(idStr, qs) {
   if (city) out.push(el("h2", { text: `Shortlist for ${city.value}` }), el("p", { class: "meta", text: "Places you want to go to come first." }));
   const listed = near ? L.nearSort(posts, here) : posts.map((p) => ({ post: p, km: null }));
   const products = type === "shopping";
+  const layout = city || near ? "list" : L.layoutFor(type);
+  if (layout !== "list" && listed.length) {
+    out.push(el("div", { class: `grid ${layout}` }, listed.flatMap((x) => gridCells(x.post, layout, products))));
+    return out;
+  }
   const draw = (x) => (city ? tripRow : products ? productRows : row)(x.post, x.km == null ? "" : L.formatDistance(x.km));
-  out.push(el("div", { class: "list" }, listed.length ? listed.flatMap(draw) : el("p", { class: "muted", text: "Nothing here." })));
+  out.push(el("div", { class: "list" }, listed.length ? listed.flatMap(draw) : el("p", { class: "muted empty", text: "Nothing here." })));
   return out;
+}
+
+// Poster and picture grids on box pages. A shopping post with several products gets one picture per product.
+function gridCell(post, pic, title, meta) {
+  return el("a", { class: "gcell", href: `#/card/${post.id}` }, el("div", { class: "gpic" }, pic),
+    el("div", { class: "gt", text: title || post.author && "@" + post.author || "Saved post" }), meta ? el("div", { class: "gm", text: meta }) : null);
+}
+
+function gridCells(post, layout, products) {
+  const f = post.f || {};
+  const prs = products ? (post.pr || []) : [];
+  if (prs.length > 1) return prs.map((x) => gridCell(post, productImg(post, x, "gimg"), x.n || post.title, [x.b, x.p].filter(Boolean).join(" · ")));
+  const pic = prs.length === 1 && prs[0].img ? productImg(post, prs[0], "gimg") : thumb(post, "gimg");
+  const meta = layout === "poster" ? [f.kind, f.year, f.status].filter(Boolean).join(" · ")
+    : [f.price ? `${f.price}${f.currency ? " " + f.currency : ""}` : "", f.city, post.author && "@" + post.author].filter(Boolean).join(" · ");
+  return [gridCell(post, pic, post.title, meta)];
 }
 
 function screenTag(enc) {
@@ -266,7 +341,8 @@ async function screenCard(idStr) {
       [e.place, e.city].some(Boolean) ? el("div", { class: "meta", text: [e.place, e.city].filter(Boolean).join(", ") }) : null,
       el("button", { type: "button", class: "btn ghost", onclick: () => download(`${(e.title || "event").replace(/[\\/:*?"<>|]/g, "")}.ics`, L.toIcs(e, card.url)), text: "Add to calendar" })));
   }
-  const actions = el("div", { class: "actions" }, el("a", { class: "btn", href: `https://www.instagram.com/p/${post.sc}/`, target: "_blank", rel: "noopener", text: "Open in Instagram" }));
+  const own = /^https:\/\/(?!www\.instagram\.com\/)/.test(card.url || "");  // a film added by hand has no Instagram post
+  const actions = el("div", { class: "actions" }, el("a", { class: "btn", href: own ? card.url : `https://www.instagram.com/p/${post.sc}/`, target: "_blank", rel: "noopener", text: own ? "Open the film's page" : "Open in Instagram" }));
   const lat = post.f?.lat, lon = post.f?.lon;
   if ((lat != null && lon != null) || card.fields.address) {
     const q = encodeURIComponent(post.title);
@@ -296,11 +372,18 @@ function tapQueue() {
 }
 function storeTaps(q) { localStorage.setItem(TAPS_KEY, JSON.stringify(q.slice(-500))); }
 
-function tap(kind, post, extra = {}) {
-  storeTaps([...tapQueue(), L.newTap(kind, post, extra)]);
+function tap(kind, post, extra = {}) { tapMany([[kind, post, extra]]); }
+
+function tapMany(list) {
+  const q = tapQueue();
+  for (const [kind, post, extra] of list) q.push(L.newTap(kind, post, extra, L.tapTime(q)));
+  storeTaps(q);
   sendTaps();
   render();
 }
+
+const book = makeScrapbook({ el, icon, getIndex: () => index, getQueue: tapQueue, postById, typeOfPost: postType, loadCard, tapMany,
+  go: (href) => location.replace(href) });
 
 let sending = false;
 async function sendTaps() {
@@ -316,7 +399,8 @@ async function sendTaps() {
       const ids = new Set(((await r.json()).ids || []).filter(Boolean));
       storeTaps(tapQueue().map((t) => (ids.has(t.id) ? { ...t, sent: true } : t)));
       tapsNote = "";
-      if (unsent.length > 50) setTimeout(sendTaps, 0);
+      const tried = new Set(unsent.slice(0, 50).map((t) => t.id));
+      if (tapQueue().some((t) => !t.sent && !tried.has(t.id))) setTimeout(sendTaps, 0);  // more, or tapped meanwhile
     } else if (r.status === 503) tapsNote = "Taps are kept on this phone: the PC side isn't set up yet.";
     else if (r.status === 403 || r.redirected) tapsNote = "Taps are kept on this phone: open the page again to log in.";
   } catch { /* no signal: sent when it's back */ } finally { sending = false; }
@@ -339,6 +423,7 @@ function cardTaps(post, card) {
       card.statuses.map((s) => tapButton(s, () => tap("status", post.id, { v: s }), s === shown.value)),
       shown.waiting ? waitingNote() : null));
   }
+  out.push(book.cardButton(post));
   const mark = L.lastTap(q, post.id, ["keep", "letgo"]);
   out.push(el("div", { class: "taps" },
     tapButton("Still want it", () => tap("keep", post.id), mark?.k === "keep"),
@@ -378,7 +463,7 @@ function screenDoubts() {
 
 function screenComing() {
   const groups = L.groupByWeek(L.upcoming(index.events, today()), today());
-  return [header("Coming up"), groups.length ? groups.map((g) => el("section", {}, el("h2", { text: g.label }), g.items.map(eventRow)))
+  return [header("Coming up"), groups.length ? groups.map((g) => el("section", {}, el("h2", { text: g.label }), el("div", { class: "list" }, g.items.map(eventRow))))
     : el("p", { class: "muted", text: "Nothing dated coming up." })];
 }
 
@@ -391,8 +476,9 @@ function pickForMe(posts) {
 
 function screenList(kind) {
   const posts = L.todoList(index, kind);
-  return [header(kind === "watch" ? "To watch" : "To read"), pickForMe(posts),
-    posts.length ? posts.map((p) => row(p)) : el("p", { class: "muted", text: "Nothing on this list." })];
+  return [header(kind === "watch" ? "To watch" : "To read", "#/"), pickForMe(posts),
+    posts.length ? el("div", { class: "grid poster" }, posts.flatMap((p) => gridCells(p, "poster", false)))
+      : el("p", { class: "muted empty", text: "Nothing on this list." })];
 }
 
 const SAVED_KEY = "saved-searches";
@@ -455,7 +541,7 @@ function screenSearch(qs) {
   drawSaved();
   run();
   setTimeout(() => input.focus(), 0);
-  return [header("Search"), el("form", { class: "search", onsubmit: (e) => e.preventDefault() }, input),
+  return [header("Search"), el("form", { class: "search", onsubmit: (e) => e.preventDefault() }, icon("search"), input),
     el("div", { class: "filters" }, ...keys.map((k) => sel[k])), el("div", { class: "tools" }, count, saveForm), savedBox, results];
 }
 
@@ -550,7 +636,17 @@ async function screenMap(idStr, qs) {
   return [el("div", { class: "mapscreen" }, header(box.name, box.parent != null ? `#/box/${box.parent}` : "#/"), tools, count, banner, holder)];
 }
 
+function tabBar(route) {
+  const mapId = L.mapBox(index);
+  const on = L.tabFor(route, mapId);
+  const tabs = [["home", "#/", "Home", "home"], ["search", "#/search", "Search", "search"],
+    mapId != null ? ["map", `#/map/${mapId}`, "Map", "map"] : null, ["tosort", "#/box/inbox", "To sort", "tray"]].filter(Boolean);
+  return el("nav", { class: "tabbar", "aria-label": "Sections" }, tabs.map(([k, href, text, ic]) =>
+    el("a", { class: k === on ? "tab on" : "tab", href, "aria-current": k === on ? "page" : null }, icon(ic), el("span", { text }))));
+}
+
 let renderSeq = 0;
+let lastHash = null;
 let inAppSteps = -1;  // hash changes since the page opened; the first render doesn't count
 
 async function render() {
@@ -568,6 +664,7 @@ async function render() {
     else if (parts[0] === "list") view = screenList(parts[1]);
     else if (parts[0] === "search") view = screenSearch(qs);
     else if (parts[0] === "tag") view = screenTag(parts.slice(1).join("/"));
+    else if (parts[0] === "scrapbook") view = await book.screen(parts[1]);
     else if (parts[0] === "map") view = await screenMap(parts[1], qs);
     else view = screenHome();
   } catch (e) {
@@ -577,10 +674,13 @@ async function render() {
   const mount = afterRender;
   afterRender = null;
   if (seq !== renderSeq) return;  // a newer screen was asked for while this one loaded: drop it
-  app.replaceChildren(...[view].flat(2).filter(Boolean));
+  app.replaceChildren(...[view].flat(2).filter(Boolean), tabBar(location.hash));
   document.body.classList.toggle("on-map", parts[0] === "map");
+  document.body.classList.toggle("on-book", parts[0] === "scrapbook");
   if (mount) { try { mount(); } catch (e) { console.error(e); } }
-  if (parts[0] !== "search") window.scrollTo(0, 0);
+  const stay = parts[0] === "search" || (parts[0] === "scrapbook" && lastHash === location.hash);  // a scrap changed
+  lastHash = location.hash;
+  if (!stay) window.scrollTo(0, 0);
 }
 
 async function start() {
@@ -592,6 +692,7 @@ async function start() {
     app.replaceChildren(el("p", { class: "muted", text: "Can't load your saves. Connect to the internet and open the page again." }));
     return;
   }
+  await Promise.race([book.load(), new Promise((r) => setTimeout(r, 2500))]);  // never holds up your saves
   window.addEventListener("hashchange", render);
   storeTaps(tapQueue());  // forget the taps the PC already took in
   render();
@@ -610,7 +711,7 @@ function offlineReady() {
   // Fill the thumbnail cache straight from the page, so it doesn't matter which worker version is running.
   (async () => {
     const c = await caches.open("saves-thumbs");
-    const codes = index.posts.flatMap((p) => [p.sc, ...(p.pr || []).filter((x) => x.img).map((x) => `${p.sc}-p${x.i}`)])
+    const codes = index.posts.flatMap((p) => [p.sc, p.cv, ...(p.pr || []).filter((x) => x.img).map((x) => `${p.sc}-p${x.i}`)])
       .filter((sc) => /^[A-Za-z0-9_-]{1,64}$/.test(sc || ""));
     const want = new Set(codes.map((sc) => new URL(`thumbs/${sc}.webp`, location.href).href));
     for (const req of await c.keys()) if (!want.has(req.url)) await c.delete(req);  // removed from the dashboard

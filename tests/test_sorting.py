@@ -146,7 +146,7 @@ def test_inbox_has_sort_big_wins_and_ignore(tmp_path):
     ids = [post(conn, f"m{i}", stype="places", sbox="Altri posti > Milanazione") for i in range(3)]
     hard = post(conn, "h", stype="none")
     r = c.get("/inbox")
-    assert "Sort 12" in r.text and "Hard ones" in r.text and "Big wins" in r.text and "Ignore 3" in r.text
+    assert "Sort 12" in r.text and "Hard ones" in r.text and r.text.count(">Ignore 3<") == 1  # each group once
     r = c.post("/bulk/ignore", data={"ids": [str(i) for i in ids]}, follow_redirects=False)
     assert r.status_code == 303 and D.inbox_count(conn) == 1
     assert "Ignore 1" in c.get("/inbox").text and "Sort 12" not in c.get("/inbox").text
@@ -371,7 +371,7 @@ def test_page_size_is_set_and_remembered(tmp_path):
     assert S.get_size(conn) == 20
     assert c.get("/sort").text.count('name="ids"') == 20  # remembered
     inbox = c.get("/inbox").text
-    assert "Sort 20" in inbox and "20 posts at a time" in inbox and 'name="size" value="20"' in inbox
+    assert "Sort 20" in inbox and "Check 20 at a time" in inbox and 'name="size" value="20"' in inbox
 
 
 def test_page_size_is_kept_sensible(tmp_path):
@@ -443,7 +443,7 @@ def test_one_at_a_time_covers_posts_with_an_ai_box_too(tmp_path):
     post(conn, "u", done=False)
     assert set(S.hard_queue(conn, "all")) == {m, h} and S.hard_queue(conn) == [h]
     inbox = c.get("/inbox").text
-    assert "/sort/hard?all=1" in inbox and "One at a time" in inbox
+    assert 'formaction="/sort/hard" name="all" value="1"' in inbox and "One at a time" in inbox
     r = c.get("/sort/hard?all=1")
     assert "1 of 3" in r.text and "Yes → Altri posti &gt; Milanazione" in r.text and 'name="all" value="1"' in r.text
 

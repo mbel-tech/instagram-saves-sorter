@@ -106,7 +106,7 @@ def test_still_want_it_keep_and_let_go(tmp_path, monkeypatch):
     post(conn, "n", places, {"name": "New"})
     assert RD.stale(conn) == old
     c = client(tmp_path)
-    assert "3 left to look at" in c.get("/still-want").text
+    assert "(3)" in c.get("/still-want").text.split("<h1>")[1].split("</h1>")[0]
     c.post(f"/still-want/{old[0]}/keep")
     c.post(f"/still-want/{old[1]}/letgo")
     assert RD.stale(conn) == [old[2]]

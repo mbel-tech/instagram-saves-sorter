@@ -91,7 +91,7 @@ class Budget(Exception):
 
 @dataclass
 class SyncResult:
-    status: str            # ok | paused | error | busy
+    status: str            # ok | paused | error | busy | off (Settings: no Instagram login)
     new_posts: int = 0
     pages: int = 0
     requests: int = 0
@@ -150,16 +150,25 @@ class Client:
         self.requests = 0
 
     def headers(self) -> dict:
-        return {"User-Agent": USER_AGENT, "Accept": "*/*", "Accept-Language": "en-US,en;q=0.5",
+        from . import browser_id
+        me = browser_id.identity()  # the same browser name and languages as the Firefox the login comes from
+        return {"User-Agent": me["User-Agent"], "Accept": "*/*", "Accept-Language": me["Accept-Language"],
                 "X-IG-App-ID": APP_ID, "X-CSRFToken": self.csrftoken, "X-Requested-With": "XMLHttpRequest",
                 "Referer": BASE + "/", "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors"}
 
     def json(self, path: str, params: dict | None = None, *, list_key: str = "items") -> dict:
+        from . import fetch as F
         if self.requests >= MAX_REQUESTS:
             raise Budget()
         if self.requests:
             self.sleep(self.rand(*GAP))
+        left, why = F.cooldown()
+        if left > 0:  # Instagram pushed back earlier: ask it nothing, from any window, until the stop ends
+            err = Paused(F.cooldown_message(left, why or "an earlier refusal"))
+            err.cooling = True
+            raise err
         self.requests += 1
+        F.BUDGET.add(1)  # the same count as the reader's, kept on disk
         q = {k: v for k, v in (params or {}).items() if v not in (None, "")}
         url = BASE + path + ("?" + urllib.parse.urlencode(q) if q else "")
         status, location, body = self.get(url, self.headers(), method="GET")
@@ -220,6 +229,9 @@ def _read(client: Client, known) -> tuple[list[tuple[SavedPost, list[str] | None
     try:
         max_id = None
         while pages < MAX_PAGES:
+            from . import fetch as F
+            if pages and F.BUDGET.wait_seconds() > 0:  # the reader used this hour's or day's requests
+                raise Budget()
             data = client.json("/api/v1/feed/saved/posts/", {"max_id": max_id})
             pages += 1
             page = _parsed(data)
@@ -373,6 +385,9 @@ def run_sync(conn: sqlite3.Connection, data_dir: Path, *, client: Client | None 
     import contextlib
     lock = lock or contextlib.nullcontext()
     data_dir = Path(data_dir)
+    from . import settings as ST
+    if not ST.login_on(data_dir):
+        return SyncResult("off", message=ST.LOGIN_OFF)
     st = load_state(data_dir)
     if st["paused"]:
         return SyncResult("paused", message=st["message"] or "Paused. " + PAUSE_HELP.format(browser=config.browser_label()))
@@ -428,6 +443,9 @@ def _run(conn, data_dir, client, lock, held_before: dict, ids: dict) -> SyncResu
         new_items, hints, pages, note = _read(client, known)
     except Paused as e:
         paused_msg = f"Paused: {e} {e.help}"
+        if not isinstance(e, Odd) and not getattr(e, "cooling", False):  # a real push-back: the long stop too
+            from . import fetch as F
+            F.start_cooldown(str(e)[:200])
         new_items, hints, pages, note = getattr(e, "partial", (new_items, hints, pages, note))
     except (OSError, http.client.HTTPException) as e:  # no internet, timeouts, cut-off answers: next time
         return SyncResult("error", requests=client.requests,

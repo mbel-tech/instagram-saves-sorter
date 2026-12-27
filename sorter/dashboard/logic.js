@@ -316,7 +316,7 @@ export function boxPathName(index, boxId) {
 
 // --- phone taps: a queue kept on the phone until the PC has taken the taps in ------------------------------------
 
-export const TAP_KINDS = ["status", "keep", "letgo", "wrong", "right", "ignore"];
+export const TAP_KINDS = ["status", "keep", "letgo", "wrong", "right", "ignore", "scrap"];
 
 export function newTap(kind, post, extra = {}, now = Date.now()) {
   const t = { id: `${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`, k: kind, p: post, t: Math.floor(now / 1000), sent: false };
@@ -346,4 +346,235 @@ export function shownStatus(queue, post, published) {
 export function openFlags(flags, queue) {
   const answered = new Set((queue || []).filter((t) => t.k === "right" || t.k === "ignore").map((t) => t.f));
   return (flags || []).filter((f) => !answered.has(f.id));
+}
+
+// ---- iPhone-style screens -----------------------------------------------------------------------------------------
+// The stock photo a top box shows on Home (tiles/<name>.jpg, made by tools/make_tiles.py). Some boxes share a type
+// (AI, Repos and Study resources are all "resources"), so a few go by the box's name first. Any other box gets a
+// calm colour instead.
+const TILE_OF_NAME = { "ai": "ai", "repos": "repos", "study resources": "study", "art inspiration": "art" };
+const TILE_OF_TYPE = {
+  films_tv: "films", books: "books", games: "videogames", podcasts: "podcasts", places: "places", recipes: "food",
+  workouts: "workouts", shopping: "shopping", tattoo_artists: "tattoo", furniture: "furniture", diy: "diy",
+};
+export function tileFor(type, name = "") {
+  const key = fold(name).trim().replace(/\s+/g, " ");
+  if (Object.hasOwn(TILE_OF_NAME, key)) return TILE_OF_NAME[key];
+  return Object.hasOwn(TILE_OF_TYPE, type) ? TILE_OF_TYPE[type] : null;
+}
+
+// Where a save's picture is, best first: the fetched cover, poster or landmark photo, then the post's own picture.
+export const pictures = (post) => [post.cv, post.sc].filter(Boolean).map((n) => `thumbs/${n}.webp`);
+
+// How a box page lays out its saves: posters (2:3) for things you watch, read, play or listen to; a picture
+// grid for things you look at; rows for everything else.
+const POSTER_TYPES = new Set(["films_tv", "books", "games", "podcasts"]);
+const PHOTO_TYPES = new Set(["recipes", "shopping", "furniture", "tattoo_artists", "workouts"]);
+export function layoutFor(type) {
+  return POSTER_TYPES.has(type) ? "poster" : PHOTO_TYPES.has(type) ? "photo" : "list";
+}
+
+// The Map tab opens the first top box that has a map (Places, usually); none means no Map tab.
+export function mapBox(index) {
+  const b = index.boxes.find((x) => x.parent == null && index.types[boxType(index, x.id)]?.map);
+  return b ? b.id : null;
+}
+
+// Which tab a route belongs to, so the tab bar can light it up.
+export function tabFor(route, mapId) {
+  const parts = String(route || "").replace(/^#?\/?/, "").split("?")[0].split("/").filter(Boolean);
+  if (!parts.length) return "home";
+  if (parts[0] === "search" || parts[0] === "tag") return "search";
+  if (parts[0] === "box" && parts[1] === "inbox") return "tosort";
+  if (parts[0] === "map" && mapId != null && Number(parts[1]) === mapId) return "map";
+  return "";
+}
+
+// ---- the scrapbook ------------------------------------------------------------------------------------------------
+// The published scraps with the taps still waiting on this phone applied on top. The rules are the ones the PC uses
+// (sorter/scrapbook.py), so a page looks the same before and after your PC has taken the taps in.
+
+export const DONE = new Set(["been", "loved", "watched", "read", "played", "listened", "cooked", "made it", "done", "bought"]);
+export const STICKERS = ["heart", "star", "smile", "sad", "fire", "sparkle", "crown", "flower"];
+export const MAX_LINE = 120;
+export const MAX_POINTS = 24;
+
+// The word under the name of a save taped in by hand.
+export function scrapWord(index, post, status) {
+  if (DONE.has(status)) return status;
+  if (post.boxes.some((b) => ["shopping", "furniture"].includes(boxType(index, b)))) return "wishlist";
+  const names = boxMap(index);
+  if (post.boxes.some((b) => fold(names.get(b)?.name).trim() === "art inspiration")) return "art";
+  return "saved";
+}
+
+function scrapTap(s, value, fresh) {
+  const i = value.indexOf(":");
+  const kind = i < 0 ? value : value.slice(0, i), text = i < 0 ? "" : value.slice(i + 1);
+  if (value === "out") return s && { ...s, out: true };
+  if (value === "in") return s && !s.out ? s : fresh();
+  if (s?.out) return s;
+  const n = { ...(s || fresh()) };
+  if (kind === "day") { n.day = text; n.at = 0; }
+  else if (kind === "st") n.st = text;
+  else if (kind === "ln") n.ln = text;
+  else if (kind === "cw") n.cuts = {};
+  else if (kind === "cr") n.cuts = text ? { cr: text } : {};
+  else if (["c1", "c2", "c3"].includes(kind)) {
+    const { cr, [kind]: old, ...rest } = n.cuts;
+    n.cuts = text ? { ...rest, [kind]: text } : old ? rest : n.cuts;
+  } else return s;
+  return n;
+}
+
+// Map of post id -> scrap ({p, day, at, how, word, st, ln, cuts, big, out}); out means you took it out.
+export function scrapState(data, queue, index) {
+  const all = new Map((data?.scraps || []).map((s) => [s.p, { ...s, out: false }]));
+  for (const p of data?.out || []) all.set(p, { p, out: true, st: "", ln: "", cuts: {} });
+  if (!data) return all;
+  const never = new Set(data.never || []);
+  const posts = new Map(index.posts.map((p) => [p.id, p]));
+  const status = new Map();
+  for (const t of [...(queue || [])].sort((a, b) => a.t - b.t)) {
+    const post = posts.get(t.p);
+    if (!post || never.has(t.p)) continue;
+    const word = (st) => scrapWord(index, post, st);
+    const now = () => status.get(t.p) ?? post.f?.status ?? "";
+    const fresh = (how, w) => ({ p: t.p, day: todayIn("Europe/Oslo", new Date(t.t * 1000)), at: t.t, how, word: w, st: "", ln: "", cuts: {}, out: false });
+    const s = all.get(t.p);
+    if (t.k === "status") {
+      status.set(t.p, t.v);
+      if (DONE.has(t.v)) {
+        if (!s) all.set(t.p, fresh("auto", t.v));
+        else if (!s.out) all.set(t.p, { ...s, word: t.v });
+      } else if (s && !s.out) {
+        if (s.how === "hand") all.set(t.p, { ...s, word: word(t.v) });
+        else if (!s.st && !s.ln && !Object.keys(s.cuts).length) all.delete(t.p);
+      }
+    } else if (t.k === "scrap") {
+      const n = scrapTap(s, String(t.v || ""), () => fresh("hand", word(now())));
+      if (n) all.set(t.p, n);
+    }
+  }
+  return all;
+}
+
+// [{day, scraps}], newest day first. In a day: by time, then the ones whose day you set by hand.
+export function scrapDays(data, queue, index) {
+  const shown = new Set(index.posts.map((p) => p.id));
+  const letGo = new Map();
+  for (const t of queue || []) if (t.k === "keep" || t.k === "letgo") letGo.set(t.p, t.k === "letgo");
+  const days = new Map();
+  for (const s of scrapState(data, queue, index).values()) {
+    if (s.out || !shown.has(s.p) || letGo.get(s.p)) continue;
+    if (!days.has(s.day)) days.set(s.day, []);
+    days.get(s.day).push(s);
+  }
+  return [...days.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1))
+    .map(([day, scraps]) => ({ day, scraps: scraps.sort((a, b) => (a.at || Infinity) - (b.at || Infinity) || a.p - b.p) }));
+}
+
+// Tape, tilt and side come from the save's number, so a page looks the same at every opening.
+const TAPES = ["stripe", "dots", "check", "sun", "leaf"];
+export function scrapLook(id) {
+  let h = 2166136261;
+  for (const c of `scrap${id}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0;
+  return { tape: TAPES[h % TAPES.length], tilt: (((h >>> 4) % 9) - 4) / 2 || 1, side: (h >>> 9) % 2 ? "right" : "left",
+    corners: (h >>> 11) % 3 === 0, shift: (h >>> 13) % 24, seed: h };
+}
+
+export function dayTitle(iso, locale = "en-GB") {
+  const f = (o) => new Intl.DateTimeFormat(locale, { ...o, timeZone: "UTC" }).format(asDate(iso));
+  return { day: `${f({ weekday: "short" })} ${f({ day: "numeric" })} ${f({ month: "short" })}`, short: dayMonth(iso, locale), year: iso.slice(0, 4) };
+}
+
+export function clockIn(at, tz = "Europe/Oslo") {
+  return at ? new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit" }).format(new Date(at * 1000)) : "";
+}
+
+// Taps are kept to the second and the PC applies them in that order, so two taps never share one.
+export function tapTime(queue, now = Date.now()) {
+  const last = Math.max(0, ...(queue || []).map((t) => t.t || 0));
+  return Math.max(now, (last + 1) * 1000);
+}
+
+// What fits on a recipe sheet: the first lines, and whether there is more.
+export function recipeLines(fields, maxIng = 6, maxSteps = 5) {
+  const lines = (v) => String(v ?? "").split(/\r?\n/).map((x) => x.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim()).filter(Boolean);
+  const ing = lines(fields?.ingredients), steps = lines(fields?.steps);
+  return { ingredients: ing.slice(0, maxIng), steps: steps.slice(0, maxSteps), more: ing.length > maxIng || steps.length > maxSteps };
+}
+
+// ---- cutting: every number is a share of the photo's width and height, so a cut fits any size of the same photo ----
+
+// The outline of a stamp: small half-circles bitten out of all four edges.
+export function stampPath(w, h, pitch = 11, r = 3.4) {
+  const nx = Math.max(2, Math.round(w / pitch)), ny = Math.max(2, Math.round(h / pitch)), px = w / nx, py = h / ny;
+  const n = (v) => Number(v.toFixed(2));
+  let d = "M0 0";
+  for (let i = 0; i < nx; i++) d += `H${n(i * px + px / 2 - r)}a${r} ${r} 0 0 0 ${2 * r} 0`;
+  d += `H${n(w)}`;
+  for (let i = 0; i < ny; i++) d += `V${n(i * py + py / 2 - r)}a${r} ${r} 0 0 0 0 ${2 * r}`;
+  d += `V${n(h)}`;
+  for (let i = 0; i < nx; i++) d += `H${n(w - i * px - px / 2 + r)}a${r} ${r} 0 0 0 ${-2 * r} 0`;
+  d += "H0";
+  for (let i = 0; i < ny; i++) d += `V${n(h - i * py - py / 2 + r)}a${r} ${r} 0 0 0 0 ${-2 * r}`;
+  return d + "Z";
+}
+
+// Fewer points, same shape: drop the point that changes the outline least until `max` are left.
+export function simplify(points, max = MAX_POINTS) {
+  const pts = points.filter((p, i) => !i || p[0] !== points[i - 1][0] || p[1] !== points[i - 1][1]);
+  const area = (a, b, c) => Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]));
+  while (pts.length > max) {
+    let best = 0, least = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const v = area(pts[(i + pts.length - 1) % pts.length], pts[i], pts[(i + 1) % pts.length]);
+      if (v < least) { least = v; best = i; }
+    }
+    pts.splice(best, 1);
+  }
+  return pts;
+}
+
+export function outlineArea(points) {
+  let a = 0;
+  for (let i = 0; i < points.length; i++) {
+    const [x, y] = points[i], [x2, y2] = points[(i + 1) % points.length];
+    a += x * y2 - x2 * y;
+  }
+  return Math.abs(a / 2);
+}
+
+const byte = (v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, "0");
+export const packOutline = (points) => points.map(([x, y]) => byte(x) + byte(y)).join("");
+export function unpackOutline(hex) {
+  const out = [];
+  for (let i = 0; i + 4 <= hex.length; i += 4) out.push([parseInt(hex.slice(i, i + 2), 16) / 255, parseInt(hex.slice(i + 2, i + 4), 16) / 255]);
+  return out;
+}
+
+export const ratioOf = (w, h) => Math.round((1000 * h) / w);
+
+export function packStamp({ x, y, w, h }, ratio) {
+  const k = (v) => Math.round(v * 1000);
+  const W = Math.min(1000, Math.max(20, k(w))), H = Math.min(1000, Math.max(20, k(h)));
+  return `${ratio}:${Math.min(1000 - W, Math.max(0, k(x)))},${Math.min(1000 - H, Math.max(0, k(y)))},${W},${H}`;
+}
+
+// {stamps: [{slot, ratio, x, y, w, h}], outline: {ratio, points}} out of a scrap's cuts; bad ones are left out.
+export function readCuts(cuts) {
+  const stamps = [];
+  for (const slot of ["c1", "c2", "c3"]) {
+    const m = /^(\d+):(\d+),(\d+),(\d+),(\d+)$/.exec(cuts?.[slot] || "");
+    if (m) stamps.push({ slot, ratio: +m[1], x: m[2] / 1000, y: m[3] / 1000, w: m[4] / 1000, h: m[5] / 1000 });
+  }
+  const m = /^(\d+):((?:[0-9a-f]{4}){3,24})$/.exec(cuts?.cr || "");
+  return { stamps, outline: m ? { ratio: +m[1], points: unpackOutline(m[2]) } : null };
+}
+
+// Is this the same photo the cut was made on? Its shape says so: within 2%.
+export function cutFits(ratio, width, height) {
+  return width > 0 && ratio > 0 && Math.abs((1000 * height) / width / ratio - 1) <= 0.02;
 }

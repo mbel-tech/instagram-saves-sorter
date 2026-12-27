@@ -1,3 +1,18 @@
+{% if f.check == "several_things" %}<form method="post" action="/flags/{{ f.id }}/split" style="width:100%">
+<div style="overflow-x:auto"><table class="things" style="border-collapse:collapse;margin:.3rem 0">
+<tr class="muted"><th align="left">Thing</th><th align="left">City</th><th align="left">Box</th></tr>
+{% for t in f.detail.plan %}<tr>
+<td><input type="text" name="name_{{ t.idx }}" value="{{ t.name }}" aria-label="Name of thing {{ loop.index }}" style="width:12rem"></td>
+<td><input type="text" name="city_{{ t.idx }}" value="{{ t.city }}" aria-label="City of {{ t.name }}" style="width:7rem"></td>
+<td><select name="box_{{ t.idx }}" aria-label="Box for {{ t.name }}"><option class="auto" value="0">{% if t.box %}{{ t.box.path }}{% else %}No box for it yet: pick one{% endif %}</option>{% for b in split_boxes %}{% if not t.box or b.id != t.box.id %}<option value="{{ b.id }}">{{ b.path }}</option>{% endif %}{% endfor %}</select></td>
+</tr>{% endfor %}
+{% for n in range(3 if f.detail.you or not f.detail.plan else 1) %}<tr>
+<td><input type="text" name="name_new{{ n }}" placeholder="Add one it missed" aria-label="Add a thing" style="width:12rem"></td>
+<td><input type="text" name="city_new{{ n }}" aria-label="City of the added thing" style="width:7rem"></td>
+<td><select name="box_new{{ n }}" aria-label="Box for the added thing"><option value="0">(pick a box)</option>{% for b in split_boxes %}<option value="{{ b.id }}">{{ b.path }}</option>{% endfor %}</select></td>
+</tr>{% endfor %}</table></div>
+<p class="muted" style="margin:.2rem 0">Wrong box? Pick another here. Empty a name to leave that thing out.</p>
+<button>Split</button></form>{% endif %}
 {% if f.check in ("wrong_box", "wrong_city") and f.detail.target %}<form method="post" action="/flags/{{ f.id }}/move"><input type="hidden" name="target_id" value="{{ f.detail.target.id }}"><button>Move to {{ f.detail.target.path }}</button></form>{% endif %}
 {% if f.check == "vote_unsure" %}{% for a in f.detail.answers %}<form method="post" action="/flags/{{ f.id }}/fix"><input type="hidden" name="value" value="{{ a }}"><button>Use "{{ a }}"</button></form>{% endfor %}{% endif %}
 {% if f.check == "address_differs" and f.detail.found %}<form method="post" action="/flags/{{ f.id }}/fix"><input type="hidden" name="value" value="{{ f.detail.found }}"><button>Use the address found</button></form>{% endif %}

@@ -81,15 +81,17 @@ SCHEMA = _obj({
                                                 "end_date": _S})},
     "new_box_name": _S,
     "new_box_why": _S,
-    # Shopping posts: every product shown, one entry each (a gift guide shows one per slide).
-    "products": {"type": "array", "items": _obj({"name": _S, "brand": _S, "price": _S, "looks_like": _S,
-                                                  "slide": _S})},
+    # Every thing the post names, one entry each: a shopping post's products (a gift guide shows one per slide), or
+    # several places, books or items in one carousel or reel, so each can be filed on its own (sorter/split.py).
+    # One list for both keeps the answer form small: a separate products list put it over the size limit.
+    "things": {"type": "array", "items": _obj({"kind": _S, "name": _S, "brand": _S, "price": _S, "looks_like": _S,
+                                                "city": _S, "slide": _S})},
 })
 
 NEEDS = ("video", "photos", "comments")
-# No products list on the caption pass (it keeps the answer form small): a post showing several products asks for
-# its photos instead, and the full read lists them.
-_CAPTION_PROPS = {k: v for k, v in SCHEMA["properties"].items() if k != "products"}
+# No things list on the caption pass (it keeps the answer form small): a post showing several products asks for
+# its photos instead, and the full read lists them. The captions scan (sorter/split.py) lists the rest.
+_CAPTION_PROPS = {k: v for k, v in SCHEMA["properties"].items() if k != "things"}
 SCHEMA_CAPTION = {**SCHEMA, "properties": {**_CAPTION_PROPS,
                                            "needs": {"type": "array", "items": {"type": "string", "enum": list(NEEDS)}}},
                   "required": list(_CAPTION_PROPS) + ["needs"]}
@@ -101,7 +103,7 @@ photos, transcript or comments. Also say what you still need, in needs:
 or what is shown, or it only teases it).
 - "photos": the pictures carry what matters (a menu, a list on a slide, a colour palette, a product shot with no name).
 - "comments": the post won't name the thing and asks people to comment or guess.
-There is no products list this time: a shopping post that shows several products (a gift guide, one product per \
+There is no things list this time: a shopping post that shows several products (a gift guide, one product per \
 slide) needs "photos".
 needs is [] only when the caption alone names the thing and fills the main field of its kind, and you are sure of \
 the box. When in doubt, ask for it: a wrong card is worse than a slow one. Fill fields only from the caption.
@@ -131,7 +133,8 @@ the post leaves the year out. end_date is "" for a one-day event.
 - new_box_name, new_box_why: when suggested_type is "none" or no box fits, a short name for a new box this post \
 belongs in and one sentence on why. Otherwise both "". Check every existing box first: if one fits even \
 roughly, put it in box instead. Never propose a name that is an existing box or a variant of one (spelling, \
-plural, other language, synonym).
+plural, other language, synonym). A new box must be broad enough for many saves: two or three plain words for \
+a whole subject (like "Animals and nature", not "Dog videos"), never one person, place, show or event.
 - For "recipes": restate the recipe in your own plain words; copy nothing that is not an ingredient, a step \
 or a cooking tip, and put no links in it. course is one of: starter, first, main, side, dessert, breakfast, \
 snack, drink, sauce, baking. diet is a comma list from: vegetarian, vegan, gluten-free, dairy-free, \
@@ -151,13 +154,18 @@ named "Repos", that is its box.
 AI news or how-tos) is "resources". When the person has a box named "AI", that box is its box, or one of its \
 sub-boxes when one fits better (a repo of an AI tool still goes in "Repos"). AI art is not an AI post: \
 AI-made pictures, AI artists or art made with Midjourney and the like never go in "AI".
-- products: only when suggested_type is "shopping"; otherwise []. One entry for every distinct product the post \
-shows or names, even when there is only one (a gift guide or a carousel often shows one product per slide). \
-name: the product's name as shown, or a plain description when it has none ("green wool scarf"). brand and price \
-(as written, with the currency, e.g. "€45") only when shown; put the shop in the shop field. looks_like: two or three plain English words \
-for what the object looks like in a picture, for a detector to find it ("fountain pen", "silk scarf", "ceramic \
-mug"). slide: the number of the picture it is in, counting the pictures you get from 1, or "0" when it is in none. \
-When there is more than one product, leave the product, brand and price fields empty and list them here instead.
+- things: one entry for every distinct thing the post names or shows that could be filed on its own. For a \
+"shopping" post, every product, even when there is only one (a gift guide or a carousel often shows one product \
+per slide). For any other post, only when it names two or more different things (several places, products, \
+pieces of furniture, films, books, recipes, workouts and the like), including things only said out loud in a reel; \
+a post about one thing only has []. kind: the kind of that thing, one of the kinds above (a restaurant in a \
+shopping post is still "places"). name: as shown or said, or a plain description when it has none ("green wool \
+scarf"). brand and price (as written, with the currency, e.g. "€45") only when shown; put the shop in the shop \
+field. looks_like: for products, two or three plain English words for what the object looks like in a picture, for \
+a detector to find it ("fountain pen", "silk scarf", "ceramic mug"), else "". city: for places, when known, else \
+"". slide: the number of the picture it is in, counting the pictures you get from 1, or "0" when it is in none. \
+When there is more than one product, leave the product, brand and price fields empty and list them here instead. \
+Never list the author's own account, or a city or country by itself.
 - Keep it short: no text outside the JSON, summary under 40 words.
 - The person often names boxes after cities or places (for example "Bergen" or "Altri posti > Lisbon"). \
 When the post itself does not say the city, take city and country from the box it is saved in: use the box's \
@@ -239,6 +247,7 @@ class Extraction:
     new_box_why: str = ""
     needs: list = field(default_factory=list)  # only from a caption-only read: what is still missing
     products: list = field(default_factory=list)  # shopping: [{name, brand, price, looks_like, slide}]
+    things: list = field(default_factory=list)  # every thing named: [{kind, name, brand, price, looks_like, city, slide}]
 
 
 def _iso(s: str) -> str | None:
@@ -318,7 +327,16 @@ def extract(request: dict, client=None) -> Extraction:
         named_in_post=bool(d.get("named_in_post", True)), comment_answers=d.get("comment_answers") or [],
         events=events, new_box_name=(nb.get("name") or "").strip(), new_box_why=(nb.get("why") or "").strip(),
         needs=[n for n in dict.fromkeys(d.get("needs") or []) if n in NEEDS],
-        products=[p for p in d.get("products") or [] if isinstance(p, dict)] if stype == "shopping" else [])
+        products=_products(d, stype), things=[t for t in d.get("things") or [] if isinstance(t, dict)])
+
+
+def _products(d: dict, stype: str) -> list:
+    """A shopping post's products: its things of kind shopping (or of no kind). Other posts have none."""
+    if stype != "shopping":
+        return []
+    if d.get("products"):  # an older answer form
+        return [p for p in d["products"] if isinstance(p, dict)]
+    return [t for t in d.get("things") or [] if isinstance(t, dict) and (t.get("kind") or "shopping") == "shopping"]
 
 
 def _norm(s: str) -> str:
